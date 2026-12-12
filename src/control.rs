@@ -69,7 +69,7 @@ impl App {
     fn request(&mut self, input: &str) -> Result<Value, String> {
         let args: Vec<_> = input.split_whitespace().collect();
         match args.as_slice(){
- ["status"]|[]=>return Ok(json!({"x":self.cam.pos.x,"y":self.cam.pos.y,"zoom":self.cam.zoom,"overview":self.overview.is_some(),"gap":self.config.gap,"windows":self.views.iter().map(|v|json!({"id":v.id,"x":v.pos.x,"y":v.pos.y,"column":v.column,"width":v.win.geometry().size.w,"height":v.win.geometry().size.h})).collect::<Vec<_>>()})),
+ ["status"]|[]=>return Ok(json!({"x":self.cam.pos.x,"y":self.cam.pos.y,"zoom":self.cam.zoom,"overview":self.overview.is_some(),"outputs":self.outputs.len(),"gap":self.config.gap,"windows":self.views.iter().map(|v|json!({"id":v.id,"x":v.pos.x,"y":v.pos.y,"column":v.column,"width":v.win.geometry().size.w,"height":v.win.geometry().size.h})).collect::<Vec<_>>()})),
  ["pan",x,y]=>{let delta=P::from((number(x).ok_or("invalid x")?,number(y).ok_or("invalid y")?));self.stop();self.cam.pos+=delta;}
  ["zoom",factor]=>{let f=number(factor).filter(|v|*v>0.).ok_or("invalid factor")?;self.stop();self.cam.magnify(f,self.cursor);}
  ["focus",id]=>{let i=self.views.iter().position(|v|Some(v.id)==id.parse().ok()).ok_or("unknown window")?;self.focus(i);self.center();}

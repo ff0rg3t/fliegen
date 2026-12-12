@@ -1,5 +1,11 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod camera;
+mod host;
+use std::os::fd::AsFd;
+use winit::{
+    event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
+    platform::{pump_events::EventLoopExtPumpEvents, scancode::PhysicalKeyExtScancode},
+};
 mod control;
 mod effects;
 mod layers;
@@ -17,7 +23,6 @@ use smithay::{
             gles::GlesRenderer,
             utils::on_commit_buffer_handler,
         },
-        winit::{self, WinitEvent, WinitInput},
     },
     delegate_compositor, delegate_data_device, delegate_output, delegate_seat, delegate_shm,
     delegate_xdg_shell,
@@ -65,6 +70,7 @@ struct View {
     pos: P,
 }
 struct App {
+    outputs: Vec<Output>,
     wm: Option<smithay::xwayland::X11Wm>,
     xshell: smithay::wayland::xwayland_shell::XWaylandShellState,
     output: Output,
@@ -136,18 +142,35 @@ impl App {
         );
         ptr.frame(self);
     }
-    fn input(&mut self, event: InputEvent<WinitInput>) {
+    fn input(&mut self, event: WindowEvent, offset: P, time: u32) {
         let kb = self.seat.get_keyboard().unwrap();
         let ptr = self.seat.get_pointer().unwrap();
         let alt = kb.modifier_state().alt;
         match event {
-            InputEvent::Keyboard { event } => {
+            WindowEvent::CloseRequested => self.quit = true,
+            WindowEvent::RedrawRequested | WindowEvent::Resized(_) => self.dirty = true,
+            WindowEvent::PinchGesture { delta, .. } => {
+                self.destination = None;
+                self.cam.magnify(delta.exp(), self.cursor);
+            }
+            WindowEvent::PanGesture { delta, .. } => {
+                self.stop();
+                self.cam.pos -= P::from((delta.x as f64, delta.y as f64)).downscale(self.cam.zoom);
+                self.dirty = true;
+            }
+            WindowEvent::DoubleTapGesture { .. } => {
+                self.action("overview");
+            }
+            WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
+                let Some(code) = event.physical_key.to_scancode() else {
+                    return;
+                };
                 kb.input::<(), _>(
                     self,
-                    event.key_code(),
-                    event.state(),
+                    (code + 8).into(),
+                    event.state.into(),
                     SERIAL.next_serial(),
-                    event.time_msec(),
+                    time,
                     |app, m, key| {
                         if m.alt {
                             use smithay::input::keyboard::Keysym as K;
@@ -163,7 +186,7 @@ impl App {
                                 K::q => "close",
                                 _ => return FilterResult::Forward,
                             };
-                            if event.state() == KeyState::Pressed {
+                            if event.state == ElementState::Pressed {
                                 app.action(cmd);
                             }
                             return FilterResult::Intercept(());
@@ -172,12 +195,8 @@ impl App {
                     },
                 );
             }
-            InputEvent::PointerMotionAbsolute { event } => {
-                self.cursor = (
-                    event.x_transformed(self.size.w),
-                    event.y_transformed(self.size.h),
-                )
-                    .into();
+            WindowEvent::CursorMoved { position, .. } => {
+                self.cursor = offset + P::from((position.x, position.y));
                 if let Some((button, last, when)) = self.drag {
                     let delta = (self.cursor - last).downscale(self.cam.zoom);
                     if button == 0x110 {
@@ -192,12 +211,19 @@ impl App {
                     self.drag = Some((button, self.cursor, Instant::now()));
                     self.dirty = true;
                 } else {
-                    self.motion(event.time_msec());
+                    self.motion(time);
                 }
             }
-            InputEvent::PointerButton { event } => {
-                let button = event.button_code();
-                if event.state() == ButtonState::Pressed {
+            WindowEvent::MouseInput { button, state, .. } => {
+                let button = match button {
+                    MouseButton::Left => 0x110,
+                    MouseButton::Right => 0x111,
+                    MouseButton::Middle => 0x112,
+                    MouseButton::Back => 0x116,
+                    MouseButton::Forward => 0x115,
+                    MouseButton::Other(b) => b as u32,
+                };
+                if state == ElementState::Pressed {
                     let hit = self.layer_hit().is_none().then(|| self.hit()).flatten();
                     if let Some((i, _)) = hit {
                         self.focus(i)
@@ -218,28 +244,27 @@ impl App {
                     if when.elapsed() > Duration::from_millis(60) {
                         self.cam.velocity = P::default()
                     }
-                    self.motion(event.time_msec());
+                    self.motion(time);
                     return;
                 }
                 ptr.button(
                     self,
                     &ButtonEvent {
                         button,
-                        state: event.state(),
+                        state: state.into(),
                         serial: SERIAL.next_serial(),
-                        time: event.time_msec(),
+                        time: time,
                     },
                 );
                 ptr.frame(self);
             }
-            InputEvent::PointerAxis { event } => {
-                let amount = |a| {
-                    event
-                        .amount(a)
-                        .unwrap_or_else(|| event.amount_v120(a).unwrap_or(0.) / 8.)
+            WindowEvent::MouseWheel { delta, .. } => {
+                let (x, y, source) = match delta {
+                    MouseScrollDelta::LineDelta(x, y) => {
+                        (-15. * x as f64, -15. * y as f64, AxisSource::Wheel)
+                    }
+                    MouseScrollDelta::PixelDelta(p) => (-p.x, -p.y, AxisSource::Finger),
                 };
-                let x = amount(Axis::Horizontal);
-                let y = amount(Axis::Vertical);
                 if kb.modifier_state().ctrl {
                     self.destination = None;
                     self.cam.magnify((-y * 0.012).exp(), self.cursor);
@@ -248,12 +273,12 @@ impl App {
                     self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
                     self.dirty = true;
                 } else {
-                    let mut f = AxisFrame::new(event.time_msec()).source(event.source());
-                    for a in [Axis::Horizontal, Axis::Vertical] {
-                        if amount(a) != 0. {
-                            f = f.value(a, amount(a));
-                            if let Some(v) = event.amount_v120(a) {
-                                f = f.v120(a, v as i32);
+                    let mut f = AxisFrame::new(time).source(source);
+                    for (a, value) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
+                        if value != 0. {
+                            f = f.value(a, value);
+                            if source == AxisSource::Wheel {
+                                f = f.v120(a, (value * 8.) as i32);
                             }
                         }
                     }
@@ -407,21 +432,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut seat = seat_state.new_wl_seat(&dh, "fliegen");
     seat.add_keyboard(Default::default(), 350, 30)?;
     seat.add_pointer();
-    let (mut backend, winit) = winit::init::<GlesRenderer>()?;
-    backend.window().set_title("fliegen");
-    let size = backend.window_size();
+    let mut host = winit::event_loop::EventLoop::new()?;
     let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
-    let output = Output::new(
-        "FLIEGEN-1".into(),
-        PhysicalProperties {
-            size: (0, 0).into(),
-            subpixel: Subpixel::Unknown,
-            make: "fliegen".into(),
-            model: "nested".into(),
-        },
-    );
-    output.create_global::<App>(&dh);
+    let (mut renderer, mut heads) = host::open(&host, &dh)?;
+    let output = heads[0].output.clone();
+    let mut x = 0;
+    for head in &mut heads {
+        head.update(x);
+        x += head.size().w;
+    }
+    let size = heads[0].size();
     let mut app = App {
+        outputs: heads.iter().map(|h| h.output.clone()).collect(),
         wm: None,
         xshell: smithay::wayland::xwayland_shell::XWaylandShellState::new::<App>(&dh),
         output: output.clone(),
@@ -448,10 +470,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dirty: true,
         quit: false,
     };
-    let mut tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
-    let mut previous = Size::default();
+
     let mut background = app.config.background;
-    let mut effects = effects::Effects::new(backend.renderer())?;
+
     let mut prev_style = None;
     let socket = ListeningSocketSource::new_auto()?;
     let _endpoint = control::install(&handle, &socket.socket_name().to_string_lossy())?;
@@ -487,22 +508,39 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(PostAction::Continue)
         },
     )?;
-    handle.insert_source(winit, |ev, _, app| match ev {
-        WinitEvent::CloseRequested => app.quit = true,
-        WinitEvent::Input(e) => app.input(e),
-        WinitEvent::Resized { size, .. } => {
-            app.size = size;
-            app.dirty = true;
-        }
-        WinitEvent::Redraw => app.dirty = true,
-        _ => {}
-    })?;
+    // Wake calloop on host input. Drain the actual winit queue on this same thread.
+    handle.insert_source(
+        Generic::new(
+            host.as_fd().try_clone_to_owned()?,
+            Interest::READ,
+            PollMode::Level,
+        ),
+        |_, _, _| Ok(PostAction::Continue),
+    )?;
     let start = Instant::now();
     let mut last = start;
     let mut moving = false;
     while !app.quit {
+        #[allow(deprecated)]
+        host.pump_events(Some(Duration::ZERO), |ev, _| {
+            if let winit::event::Event::WindowEvent { window_id, event } = ev
+                && let Some(h) = heads.iter().find(|h| h.window.id() == window_id)
+            {
+                app.input(
+                    event,
+                    h.output.current_location().to_f64(),
+                    start.elapsed().as_millis() as u32,
+                );
+            }
+        });
+        if app.quit {
+            break;
+        }
+
         events.dispatch(
-            if moving {
+            if app.dirty {
+                Some(Duration::ZERO)
+            } else if moving {
                 Some(Duration::from_millis(7))
             } else {
                 None
@@ -525,25 +563,17 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                 app.focus(app.views.len() - 1);
             }
         }
-        let size = backend.window_size();
-        if size != previous && size.w > 0 && size.h > 0 {
-            let mode = Mode {
-                size,
-                refresh: 60000,
-            };
-            output.change_current_state(
-                Some(mode),
-                Some(Transform::Normal),
-                None,
-                Some((0, 0).into()),
-            );
-            output.set_preferred(mode);
-            tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
-            previous = size;
-            smithay::desktop::layer_map_for_output(&output).arrange();
-            app.arrange();
-            app.dirty = true;
+        let mut x = 0;
+        let mut changed = false;
+        for head in &mut heads {
+            changed |= head.update(x);
+            x += head.size().w;
         }
+        if changed {
+            app.size = heads[0].size();
+            app.arrange();
+        }
+        let size = app.size;
         app.dh.flush_clients()?;
         if !app.dirty || size.w <= 0 || size.h <= 0 {
             continue;
@@ -555,76 +585,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.config.blur,
             app.views.last().map(|v| v.id),
         );
-        if background != app.config.background || prev_style != Some(style) {
-            prev_style = Some(style);
-            tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
-            background = app.config.background;
-        }
-        let age = backend.buffer_age().unwrap_or(0);
-        let (renderer, mut fb) = backend.bind()?;
-        let mut elements = Vec::new();
-        effects.minimap(&app, &mut elements);
-        app.render_layers(true, renderer, start.elapsed(), &mut elements);
-        for v in app.views.iter().rev() {
-            let bounds = v.win.bbox_with_popups();
-            let p = app.cam.screen(v.pos + bounds.loc.to_f64());
-            let z = app.cam.zoom;
-            if p.x >= size.w as f64
-                || p.y >= size.h as f64
-                || p.x + bounds.size.w as f64 * z <= 0.
-                || p.y + bounds.size.h as f64 * z <= 0.
-            {
-                v.win.output_leave(&output);
-                continue;
-            }
-            v.win.output_enter(&output, bounds);
-            let loc = app.cam.screen(v.pos).to_physical_precise_round(1.);
-            for e in v
-                .win
-                .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                    renderer,
-                    loc,
-                    1.0.into(),
-                    app.config.opacity,
-                )
-            {
-                let blur = if app.views.last().is_some_and(|last| last.id == v.id) {
-                    0.
-                } else {
-                    app.config.blur
-                };
-                elements.push(
-                    effects::Styled {
-                        inner: RescaleRenderElement::from_element(e, loc, z),
-                        shader: effects.shader.clone(),
-                        effect: (app.config.radius * z as f32, blur),
-                    }
-                    .into(),
-                );
-            }
-            if app.config.shadows {
-                effects.shade(v, app.cam, &mut elements);
-            }
-            v.win
-                .send_frame(&output, start.elapsed(), None, |_, _| Some(output.clone()));
-        }
-        app.render_layers(false, renderer, start.elapsed(), &mut elements);
-        let result = tracker.render_output(
-            renderer,
-            &mut fb,
-            age,
-            &elements,
-            [
-                app.config.background[0],
-                app.config.background[1],
-                app.config.background[2],
-                1.,
-            ],
-        )?;
-        drop(fb);
-        app.dh.flush_clients()?;
-        if let Some(damage) = result.damage {
-            backend.submit(Some(damage))?;
+
+        let reset = background != app.config.background || prev_style != Some(style);
+        prev_style = Some(style);
+        background = app.config.background;
+        for head in &mut heads {
+            head.draw(&mut renderer, &app, start, reset)?;
         }
     }
     Ok(())

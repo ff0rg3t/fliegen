@@ -389,6 +389,8 @@ dependencies = [
  "serde_json",
  "smithay",
  "toml",
+ "wayland-egl",
+ "winit",
 ]
 
 [[package]]

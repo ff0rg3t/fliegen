@@ -13,50 +13,62 @@ impl WlrLayerShellHandler for App {
     fn new_layer_surface(
         &mut self,
         s: wlr_layer::LayerSurface,
-        _: Option<WlOutput>,
+        target: Option<WlOutput>,
         _: Layer,
         namespace: String,
     ) {
         self.pending_layers.push(s.wl_surface().clone());
-        let _ = layer_map_for_output(&self.output).map_layer(&LayerSurface::new(s, namespace));
+        let output = target
+            .as_ref()
+            .and_then(Output::from_resource)
+            .unwrap_or_else(|| self.output.clone());
+        let _ = layer_map_for_output(&output).map_layer(&LayerSurface::new(s, namespace));
     }
     fn layer_destroyed(&mut self, s: wlr_layer::LayerSurface) {
         self.pending_layers.retain(|w| w != s.wl_surface());
-        let mut map = layer_map_for_output(&self.output);
-        let layer = map.layers().find(|l| l.layer_surface() == &s).cloned();
-        if let Some(l) = layer {
-            map.unmap_layer(&l)
+        for output in self.outputs.clone() {
+            let mut map = layer_map_for_output(&output);
+            let layer = map.layers().find(|l| l.layer_surface() == &s).cloned();
+            if let Some(l) = layer {
+                map.unmap_layer(&l)
+            }
+            drop(map);
+            self.arrange();
         }
-        drop(map);
-        self.arrange();
     }
 }
 impl App {
     pub fn layer_commit(&mut self, s: &WlSurface) {
-        let mut map = layer_map_for_output(&self.output);
-        if let Some(l) = map
-            .layer_for_surface(s, WindowSurfaceType::TOPLEVEL)
-            .cloned()
-        {
-            let before = map.non_exclusive_zone();
-            map.arrange();
-            if let Some(i) = self.pending_layers.iter().position(|w| w == s) {
-                self.pending_layers.remove(i);
-                l.layer_surface().send_configure();
-            }
-            if before != map.non_exclusive_zone() {
-                drop(map);
-                self.arrange();
+        for output in self.outputs.clone() {
+            let mut map = layer_map_for_output(&output);
+            if let Some(l) = map
+                .layer_for_surface(s, WindowSurfaceType::TOPLEVEL)
+                .cloned()
+            {
+                let before = map.non_exclusive_zone();
+                map.arrange();
+                if let Some(i) = self.pending_layers.iter().position(|w| w == s) {
+                    self.pending_layers.remove(i);
+                    l.layer_surface().send_configure();
+                }
+                if before != map.non_exclusive_zone() {
+                    drop(map);
+                    self.arrange();
+                    break;
+                }
             }
         }
     }
     pub fn layer_hit(&self) -> Option<(WlSurface, P)> {
-        let map = layer_map_for_output(&self.output);
-        for level in [Layer::Overlay, Layer::Top] {
-            if let Some(l) = map.layer_under(level, self.cursor) {
-                let p = map.layer_geometry(l)?.loc.to_f64();
-                if let Some((s, o)) = l.surface_under(self.cursor - p, WindowSurfaceType::ALL) {
-                    return Some((s, p + o.to_f64()));
+        for output in &self.outputs {
+            let map = layer_map_for_output(output);
+            let offset = output.current_location().to_f64();
+            for level in [Layer::Overlay, Layer::Top] {
+                if let Some(l) = map.layer_under(level, self.cursor - offset) {
+                    let p = map.layer_geometry(l)?.loc.to_f64() + offset;
+                    if let Some((s, o)) = l.surface_under(self.cursor - p, WindowSurfaceType::ALL) {
+                        return Some((s, p + o.to_f64()));
+                    }
                 }
             }
         }
@@ -64,12 +76,13 @@ impl App {
     }
     pub fn render_layers(
         &self,
+        output: &Output,
         top: bool,
         r: &mut GlesRenderer,
         time: Duration,
         elements: &mut Vec<effects::Scene>,
     ) {
-        let map = layer_map_for_output(&self.output);
+        let map = layer_map_for_output(output);
         for level in if top {
             [Layer::Overlay, Layer::Top]
         } else {
@@ -86,7 +99,7 @@ impl App {
                     ) {
                         elements.push(RescaleRenderElement::from_element(e, loc, 1.).into());
                     }
-                    l.send_frame(&self.output, time, None, |_, _| Some(self.output.clone()));
+                    l.send_frame(output, time, None, |_, _| Some(output.clone()));
                 }
             }
         }
