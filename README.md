@@ -1,0 +1,85 @@
+# fliegen
+
+A nested Wayland compositor written in Rust with Smithay. Place windows on a two-dimensional canvas, scroll through tiled columns or detach a window and drag it anywhere. Each host window shows an adjacent region of the same canvas.
+
+**Status** · Experimental. Run inside a Wayland or X11 desktop. Direct DRM/KMS login sessions are still on the [roadmap](ROADMAP.md).
+
+## Run
+
+Use Rust 1.95 or later, pkg-config, libxkbcommon, Wayland development files and an EGL driver with OpenGL ES 3. On Arch, install the build dependencies with `sudo pacman -S --needed base-devel rust wayland libxkbcommon libglvnd`. An existing rustup toolchain also works.
+
+```sh
+cargo build --release --locked
+export PATH="$PWD/target/release:$PATH"
+fliegen kitty
+```
+
+The optional command and its arguments run with the new display environment. The compositor prints its own socket name. From a separate shell, prefix each command with the printed value, for example `WAYLAND_DISPLAY=wayland-2 fliegenctl status`. Avoid changing the display globally.
+
+- `FLIEGEN_OUTPUTS=2 fliegen kitty` opens two host windows. Move them to different monitors using the host desktop. Their logical order is left to right.
+- `FLIEGEN_XWAYLAND=1 fliegen xterm` starts a rootless XWayland server. Install Xwayland and xterm first.
+- `fliegen waybar -c examples/waybar.jsonc -s examples/waybar.css` runs the example panel. It uses jq and fliegenctl from PATH. Click the module for overview or scroll to change focus.
+- To build the Arch package from this checkout, run `cd packaging/arch` and then `FLIEGEN_REPO="file://$(git rev-parse --show-toplevel)" makepkg -s`. The package uses committed files. Omitting FLIEGEN_REPO builds upstream HEAD.
+
+## Navigation
+
+| Input | Action |
+| --- | --- |
+| Middle drag | Pan with inertia |
+| Alt + scroll, or scroll on empty space | Pan on both axes |
+| Ctrl + scroll | Zoom toward the pointer |
+| Alt + left drag | Detach and move a window |
+| Alt + Left / Right | Focus the previous / next tile and center it |
+| Alt + F / T | Float / tile the active window |
+| Alt + G / U | Join the previous column / split into a separate column |
+| Alt + O / Home | Toggle overview / reset the camera |
+| Alt + Q | Ask the focused client to close |
+
+The minimap shows the primary viewport in mint and the focused window in blue. Host pinch, pan and double-tap events control zoom, pan and overview when delivered by the backend. On Linux, two-finger scrolling is the most portable gesture. The host may reserve some shortcuts.
+
+## Configuration
+
+Copy [config.kdl](config.kdl) to `$XDG_CONFIG_HOME/fliegen/config.kdl` (normally `~/.config/fliegen/config.kdl`). The compositor checks for edits every 500 ms. A failed parse keeps the previous configuration. Use `fliegenctl reload` for immediate diagnostics.
+
+```kdl
+column-width 0.55
+gap 16
+floating #false
+minimap #true
+blur 1.5
+```
+
+KDL v2 booleans use `#true` and `#false`. A `binds` block replaces all Alt bindings. Use a single ASCII letter or digit, Left, Right or Home. The example lists all bindable actions. Width is a fraction from 0.1 to 1.0. Gap is 0–200 pixels. Radius is 0–100 pixels. Opacity is 0.05–1. Background takes three values from 0 to 1. Blur samples inactive window textures at a radius of 0–12 pixels and defaults to zero. Shadows can be disabled with `shadows #false`.
+
+## IPC
+
+`fliegenctl` sends a whitespace-separated command to a Unix datagram socket in XDG_RUNTIME_DIR scoped to WAYLAND_DISPLAY. Replies are JSON. A rejected command exits with a nonzero status.
+
+```sh
+fliegenctl status
+fliegenctl save desk
+fliegenctl pan 320 -160
+fliegenctl zoom 1.25
+fliegenctl restore desk
+fliegenctl focus 2
+```
+
+Use IDs from status. Pan uses canvas coordinates and zoom takes a positive multiplier. Bookmarks persist under the configuration directory in `cameras/`. Other commands include `next`, `prev`, `float`, `tile`, `group`, `ungroup`, `overview`, `home`, `close`, `reload` and `quit`.
+
+## Development
+
+```sh
+cargo fmt --check
+cargo clippy --locked --all-targets -- -D warnings
+cargo test --locked
+cargo build --locked
+FLIEGEN_OUTPUTS=2 xvfb-run -a bash tests/nested.sh
+xvfb-run -a bash tests/x11.sh
+xvfb-run -a bash tests/waybar.sh
+```
+
+These tests require Xvfb, xauth, Python 3, zenity, Xwayland, xterm, Waybar and jq. They create temporary runtime directories. Xvfb exercises software rendering. Test DMA-BUF separately on a GPU-backed Wayland host.
+
+The event loop sleeps between input, client work, configuration checks and animation ticks. Each output owns an EGL surface and a Smithay damage tracker. The compositor rejects offscreen bounding boxes before assembling render elements. Clients can use shared memory or DMA-BUF where the EGL driver supports import.
+
+The canvas design draws on [vxwm's per-tag offsets](https://github.com/wh1tepearll/vxwm/tree/e3c929a/modules/infinitetags) and [Niri's scrolling columns](https://github.com/YaLTeR/niri/blob/87b8944/src/layout/scrolling.rs). fliegen keeps camera transforms separate from window coordinates and tracks column membership independently of stacking order. Smithay example and EGL integration code are covered by [LICENSE-Smithay](LICENSE-Smithay). See [LICENSE](LICENSE) for project licensing.
