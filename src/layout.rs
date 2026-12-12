@@ -160,6 +160,25 @@ impl App {
                 }
             }
             "float" | "tile" | "group" | "ungroup" => {
+                // A column may still hold peers after its original owner leaves.
+                if cmd == "ungroup"
+                    && let Some(view) = self.views.last()
+                    && view.column == Some(view.id)
+                {
+                    let id = view.id;
+                    if let Some(peer) = self
+                        .views
+                        .iter()
+                        .find(|other| other.id != id && other.column == Some(id))
+                        .map(|v| v.id)
+                    {
+                        for other in &mut self.views {
+                            if other.id != id && other.column == Some(id) {
+                                other.column = Some(peer);
+                            }
+                        }
+                    }
+                }
                 let previous = self.views.last().and_then(|v| {
                     self.views
                         .iter()

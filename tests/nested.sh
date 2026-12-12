@@ -17,6 +17,15 @@ for i in {1..100}; do fliegenctl status | grep -q '"id":3' && break; sleep .1; d
 sleep 1
 fliegenctl status
 fliegenctl status | grep -q "\"outputs\":${FLIEGEN_OUTPUTS:-1}"
+if command -v xdotool >/dev/null; then
+    host=$(xdotool search --name "^fliegen" | head -1)
+    xdotool windowfocus "$host" key alt+o
+    sleep .2
+    fliegenctl status | grep -q '"overview":true'
+    xdotool key alt+o
+    sleep .2
+    fliegenctl status | grep -q '"overview":false'
+fi
 fliegenctl group
 sleep 1
 fliegenctl status | python -c 'import json,sys; a,b=json.load(sys.stdin)["windows"];assert a["column"]==b["column"] and a["height"]>0 and b["y"]>a["y"]'

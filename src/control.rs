@@ -170,26 +170,84 @@ impl App {
         }
         Ok(())
     }
+    fn status(&self) -> Value {
+        let windows: Vec<_> = self
+            .views
+            .iter()
+            .map(|view| {
+                let size = view.win.geometry().size;
+                json!({
+                    "id": view.id, "column": view.column,
+                    "x": view.pos.x, "y": view.pos.y,
+                    "width": size.w, "height": size.h
+                })
+            })
+            .collect();
+        json!({
+            "windows": windows, "outputs": self.outputs.len(),
+            "x": self.cam.pos.x, "y": self.cam.pos.y, "zoom": self.cam.zoom,
+            "overview": self.overview.is_some(), "gap": self.config.gap
+        })
+    }
+
+    fn bookmark(&mut self, name: &str, save: bool) -> Result<(), String> {
+        if name.len() > 64 || !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+            return Err("invalid bookmark name".into());
+        }
+        let dir = config_dir().join("cameras");
+        let path = dir.join(format!("{name}.json"));
+        if save {
+            fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+            let data = json!([self.cam.pos.x, self.cam.pos.y, self.cam.zoom]);
+            return fs::write(path, data.to_string()).map_err(|e| e.to_string());
+        }
+        let data = fs::read(path).map_err(|e| e.to_string())?;
+        let [x, y, z]: [f64; 3] = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        if !(0.001..=5.).contains(&z) || x.abs() > 1e15 || y.abs() > 1e15 {
+            return Err("invalid camera".into());
+        }
+        self.stop();
+        self.cam.pos = (x, y).into();
+        self.cam.zoom = z;
+        self.cam.target = z;
+        self.overview = None;
+        self.dirty = true;
+        Ok(())
+    }
+
     fn request(&mut self, input: &str) -> Result<Value, String> {
         let args: Vec<_> = input.split_whitespace().collect();
-        match args.as_slice(){
- ["status"]|[]=>return Ok(json!({"x":self.cam.pos.x,"y":self.cam.pos.y,"zoom":self.cam.zoom,"overview":self.overview.is_some(),"outputs":self.outputs.len(),"gap":self.config.gap,"windows":self.views.iter().map(|v|json!({"id":v.id,"x":v.pos.x,"y":v.pos.y,"column":v.column,"width":v.win.geometry().size.w,"height":v.win.geometry().size.h})).collect::<Vec<_>>()})),
- ["pan",x,y]=>{let delta=P::from((number(x).ok_or("invalid x")?,number(y).ok_or("invalid y")?));self.stop();self.cam.pos+=delta;}
- ["zoom",factor]=>{let f=number(factor).filter(|v|*v>0.).ok_or("invalid factor")?;self.stop();self.cam.magnify(f,self.cursor);}
- ["focus",id]=>{let i=self.views.iter().position(|v|Some(v.id)==id.parse().ok()).ok_or("unknown window")?;self.focus(i);self.center();}
- ["save"|"restore",name] if name.len()<=64 && name.chars().all(|c|c.is_ascii_alphanumeric()||c=='-')=>{
- let dir=config_dir().join("cameras");let path=dir.join(format!("{name}.json"));
- if args[0]=="save"{fs::create_dir_all(dir).map_err(|e|e.to_string())?;fs::write(path,json!([self.cam.pos.x,self.cam.pos.y,self.cam.zoom]).to_string()).map_err(|e|e.to_string())?;}
- else{let [x,y,z]:[f64;3]=serde_json::from_slice(&fs::read(path).map_err(|e|e.to_string())?).map_err(|e|e.to_string())?;
- if !(0.001..=5.).contains(&z)||x.abs()>1e15||y.abs()>1e15{return Err("invalid camera".into())}
- self.stop();self.cam.pos=(x,y).into();self.cam.zoom=z;self.cam.target=z;self.overview=None;}
- }
- ["reload"]=>self.configure(&fs::read_to_string(config_dir().join("config.kdl")).map_err(|e|e.to_string())?)?,
- ["quit"]=>self.quit=true,
- [cmd] if self.action(cmd)=>{},
- _=>return Err("expected status, pan X Y, zoom FACTOR, focus ID, next, prev, tile, float, group, ungroup, overview, home, close, save NAME, restore NAME, reload or quit".into())
- }
-        self.dirty = true;
+        match args.as_slice() {
+            ["status"] | [] => return Ok(self.status()),
+            ["pan",x,y] => {
+                let delta = P::from((number(x).ok_or("invalid x")?,number(y).ok_or("invalid y")?));
+                self.stop();
+                self.cam.pos+=delta;
+                self.dirty=true;
+            }
+            ["zoom",factor] => {
+                let f=number(factor).filter(|v|*v>0.).ok_or("invalid factor")?;
+                self.stop();
+                self.cam.magnify(f,self.cursor);
+            }
+            ["focus",id] => {
+                let i=self.views.iter().position(|v|Some(v.id)==id.parse().ok()).ok_or("unknown window")?;
+                self.focus(i);
+                self.center();
+            }
+            ["save",name] => self.bookmark(name,true)?,
+            ["restore",name] => self.bookmark(name,false)?,
+            ["reload"] => {
+                let text=fs::read_to_string(config_dir().join("config.kdl")).map_err(|e|e.to_string())?;
+                self.configure(&text)?;
+            }
+            ["quit"] => self.quit=true,
+            [cmd] if self.action(cmd) => {}
+            _ => return Err(concat!(
+                "expected status, pan X Y, zoom FACTOR, focus ID, next, prev, tile, ",
+                "float, group, ungroup, overview, home, close, save NAME, restore NAME, reload or quit"
+            ).into())
+        }
         Ok(json!({"ok":true}))
     }
 }

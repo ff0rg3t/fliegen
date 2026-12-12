@@ -71,6 +71,7 @@ struct View {
     pos: P,
 }
 struct App {
+    skip_release: Option<u32>,
     dma: smithay::wayland::dmabuf::DmabufState,
     renderer: std::cell::RefCell<GlesRenderer>,
     outputs: Vec<Output>,
@@ -151,10 +152,25 @@ impl App {
         let alt = kb.modifier_state().alt;
         match event {
             WindowEvent::CloseRequested => self.quit = true,
+            WindowEvent::Focused(false) => {
+                self.drag = None;
+                self.skip_release = None;
+                for code in kb.pressed_keys() {
+                    kb.input::<(), _>(
+                        self,
+                        code,
+                        KeyState::Released,
+                        SERIAL.next_serial(),
+                        time,
+                        |_, _, _| FilterResult::Forward,
+                    );
+                }
+            }
             WindowEvent::RedrawRequested | WindowEvent::Resized(_) => self.dirty = true,
             WindowEvent::PinchGesture { delta, .. } => {
                 self.destination = None;
                 self.cam.magnify(delta.exp(), self.cursor);
+                self.dirty = true;
             }
             WindowEvent::PanGesture { delta, .. } => {
                 self.stop();
@@ -218,7 +234,15 @@ impl App {
                 if state == ElementState::Pressed {
                     let hit = self.layer_hit().is_none().then(|| self.hit()).flatten();
                     if let Some((i, _)) = hit {
-                        self.focus(i)
+                        self.focus(i);
+                        if button == 0x110
+                            && let Some(old) = self.overview.take()
+                        {
+                            self.cam = old;
+                            self.center();
+                            self.skip_release = Some(button);
+                            return;
+                        }
                     }
                     if button == 0x112 || (alt && button == 0x110 && self.hit().is_some()) {
                         self.stop();
@@ -229,6 +253,9 @@ impl App {
                         self.cam.velocity = P::default();
                         return;
                     }
+                } else if self.skip_release == Some(button) {
+                    self.skip_release = None;
+                    return;
                 } else if let Some((b, _, when)) = self.drag
                     && b == button
                 {
@@ -260,6 +287,7 @@ impl App {
                 if kb.modifier_state().ctrl {
                     self.destination = None;
                     self.cam.magnify((-y * 0.012).exp(), self.cursor);
+                    self.dirty = true;
                 } else if alt || (self.layer_hit().is_none() && self.hit().is_none()) {
                     self.stop();
                     self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
@@ -435,6 +463,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let size = heads[0].size();
     let mut app = App {
+        skip_release: None,
         dma: buffers::setup(&dh, &renderer),
         renderer: std::cell::RefCell::new(renderer),
         outputs: heads.iter().map(|h| h.output.clone()).collect(),
@@ -531,6 +560,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             break;
         }
 
+        // A key press may be the last event before idle. Flush before polling.
+        app.dh.flush_clients()?;
         events.dispatch(
             if app.dirty {
                 Some(Duration::ZERO)
