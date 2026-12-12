@@ -47,7 +47,12 @@ impl App {
         let mut order: Vec<_> = self.views.iter_mut().collect();
         order.sort_by_key(|v| v.id);
         let cols: Vec<_> = order.iter().map(|v| v.column).collect();
-        let boxes = slots(&cols, (self.size.w * 3 / 5).max(120), self.size.h, 14);
+        let boxes = slots(
+            &cols,
+            ((self.size.w as f64 * self.config.column_width) as i32).max(120),
+            self.size.h,
+            self.config.gap,
+        );
         for (v, slot) in order.into_iter().zip(boxes) {
             if let Some((pos, size)) = slot {
                 v.goal = pos;

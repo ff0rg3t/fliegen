@@ -1,5 +1,6 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod camera;
+mod control;
 mod layout;
 use camera::{Camera, P};
 use smithay::{
@@ -61,6 +62,7 @@ struct View {
     pos: P,
 }
 struct App {
+    config: control::Config,
     next_id: u64,
     overview: Option<Camera>,
     destination: Option<P>,
@@ -259,7 +261,7 @@ impl XdgShellHandler for App {
         self.next_id += 1;
         self.views.push(View {
             id: self.next_id,
-            column: Some(self.next_id),
+            column: (!self.config.floating).then_some(self.next_id),
             goal: P::default(),
             speed: P::default(),
             requested: None,
@@ -268,7 +270,9 @@ impl XdgShellHandler for App {
         });
         self.arrange();
         self.focus(n);
-        self.center();
+        if !self.config.floating {
+            self.center();
+        }
     }
     fn new_popup(&mut self, s: PopupSurface, p: PositionerState) {
         s.with_pending_state(|state| state.geometry = p.get_geometry());
@@ -388,6 +392,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     backend.window().set_title("fliegen");
     let size = backend.window_size();
     let mut app = App {
+        config: control::Config::default(),
         next_id: 1,
         overview: None,
         destination: None,
@@ -421,7 +426,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     output.create_global::<App>(&dh);
     let mut tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
     let mut previous = Size::default();
+    let mut background = app.config.background;
     let socket = ListeningSocketSource::new_auto()?;
+    let _endpoint = control::install(&handle, &socket.socket_name().to_string_lossy())?;
     println!("WAYLAND_DISPLAY={}", socket.socket_name().to_string_lossy());
     if let Some(cmd) = std::env::args_os().nth(1) {
         std::process::Command::new(cmd)
@@ -508,6 +515,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         app.dirty = false;
         app.motion(start.elapsed().as_millis() as u32);
+        if background != app.config.background {
+            tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
+            background = app.config.background;
+        }
         let age = backend.buffer_age().unwrap_or(0);
         let (renderer, mut fb) = backend.bind()?;
         let mut elements = Vec::new();
@@ -531,7 +542,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     renderer,
                     loc,
                     1.0.into(),
-                    1.,
+                    app.config.opacity,
                 )
             {
                 elements.push(RescaleRenderElement::from_element(e, loc, z));
@@ -539,8 +550,18 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             v.win
                 .send_frame(&output, start.elapsed(), None, |_, _| Some(output.clone()));
         }
-        let result =
-            tracker.render_output(renderer, &mut fb, age, &elements, [0.043, 0.055, 0.082, 1.])?;
+        let result = tracker.render_output(
+            renderer,
+            &mut fb,
+            age,
+            &elements,
+            [
+                app.config.background[0],
+                app.config.background[1],
+                app.config.background[2],
+                1.,
+            ],
+        )?;
         drop(fb);
         app.dh.flush_clients()?;
         if let Some(damage) = result.damage {
