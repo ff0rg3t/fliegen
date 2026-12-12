@@ -1,4 +1,5 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
+mod buffers;
 mod camera;
 mod host;
 use std::os::fd::AsFd;
@@ -70,6 +71,8 @@ struct View {
     pos: P,
 }
 struct App {
+    dma: smithay::wayland::dmabuf::DmabufState,
+    renderer: std::cell::RefCell<GlesRenderer>,
     outputs: Vec<Output>,
     wm: Option<smithay::xwayland::X11Wm>,
     xshell: smithay::wayland::xwayland_shell::XWaylandShellState,
@@ -103,10 +106,10 @@ impl App {
         let surface = v.win.wl_surface().map(|s| s.into_owned());
         self.views.push(v);
         for (i, v) in self.views.iter().enumerate() {
-            if v.win.set_activated(i + 1 == self.views.len()) {
-                if let Some(t) = v.win.toplevel() {
-                    t.send_pending_configure();
-                }
+            if v.win.set_activated(i + 1 == self.views.len())
+                && let Some(t) = v.win.toplevel()
+            {
+                t.send_pending_configure();
             }
         }
         self.seat
@@ -242,7 +245,7 @@ impl App {
                         button,
                         state: state.into(),
                         serial: SERIAL.next_serial(),
-                        time: time,
+                        time,
                     },
                 );
                 ptr.frame(self);
@@ -423,7 +426,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     seat.add_pointer();
     let mut host = winit::event_loop::EventLoop::new()?;
     let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
-    let (mut renderer, mut heads) = host::open(&host, &dh)?;
+    let (renderer, mut heads) = host::open(&host, &dh)?;
     let output = heads[0].output.clone();
     let mut x = 0;
     for head in &mut heads {
@@ -432,6 +435,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let size = heads[0].size();
     let mut app = App {
+        dma: buffers::setup(&dh, &renderer),
+        renderer: std::cell::RefCell::new(renderer),
         outputs: heads.iter().map(|h| h.output.clone()).collect(),
         wm: None,
         xshell: smithay::wayland::xwayland_shell::XWaylandShellState::new::<App>(&dh),
@@ -579,7 +584,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         prev_style = Some(style);
         background = app.config.background;
         for head in &mut heads {
-            head.draw(&mut renderer, &app, start, reset)?;
+            head.draw(&mut app.renderer.borrow_mut(), &app, start, reset)?;
         }
     }
     Ok(())

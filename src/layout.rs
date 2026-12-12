@@ -99,11 +99,13 @@ impl App {
         self.stop();
         if let Some(v) = self.views.last() {
             let (w, h) = v.requested.unwrap_or_else(|| v.win.geometry().size.into());
+            let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
             let mid = if v.column.is_some() { v.goal } else { v.pos };
             self.destination = Some(
                 mid + P::from((w as f64, h as f64)).upscale(0.5)
-                    - P::from((self.size.w as f64, self.size.h as f64))
-                        .downscale(2. * self.cam.zoom),
+                    - (area.loc.to_f64()
+                        + P::from((area.size.w as f64, area.size.h as f64)).upscale(0.5))
+                    .downscale(self.cam.zoom),
             );
         }
     }

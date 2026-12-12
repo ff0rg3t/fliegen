@@ -1,0 +1,14 @@
+{
+  "layer": "top",
+  "position": "top",
+  "height": 32,
+  "modules-left": ["custom/fliegen"],
+  "modules-right": ["clock"],
+  "custom/fliegen": {
+    "exec": "fliegenctl status | jq -r '\"fliegen   \\(.windows | length) windows   \\(.zoom * 100 | round)%\"'",
+    "interval": 1,
+    "on-click": "fliegenctl overview",
+    "on-scroll-up": "fliegenctl prev",
+    "on-scroll-down": "fliegenctl next"
+  }
+}
