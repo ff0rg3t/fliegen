@@ -47,15 +47,22 @@ impl App {
         let mut order: Vec<_> = self.views.iter_mut().collect();
         order.sort_by_key(|v| v.id);
         let cols: Vec<_> = order.iter().map(|v| v.column).collect();
+        let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
         let boxes = slots(
             &cols,
             ((self.size.w as f64 * self.config.column_width) as i32).max(120),
-            self.size.h,
+            area.size.h,
             self.config.gap,
         );
         for (v, slot) in order.into_iter().zip(boxes) {
             if let Some((pos, size)) = slot {
-                v.goal = pos;
+                v.goal = pos + area.loc.to_f64();
+                if let Some(x) = v.win.x11_surface() {
+                    let _ = x.configure(smithay::utils::Rectangle::new(
+                        v.goal.to_i32_round(),
+                        size.into(),
+                    ));
+                }
                 if v.requested != Some(size) {
                     if let Some(t) = v.win.toplevel() {
                         t.with_pending_state(|s| s.size = Some(size.into()));
@@ -181,6 +188,8 @@ impl App {
             "close" => {
                 if let Some(t) = self.views.last().and_then(|v| v.win.toplevel()) {
                     t.send_close();
+                } else if let Some(x) = self.views.last().and_then(|v| v.win.x11_surface()) {
+                    let _ = x.close();
                 }
             }
             _ => return false,

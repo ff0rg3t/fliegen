@@ -1,7 +1,9 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod camera;
 mod control;
+mod layers;
 mod layout;
+mod x11;
 use camera::{Camera, P};
 use smithay::{
     backend::{
@@ -62,6 +64,11 @@ struct View {
     pos: P,
 }
 struct App {
+    wm: Option<smithay::xwayland::X11Wm>,
+    xshell: smithay::wayland::xwayland_shell::XWaylandShellState,
+    output: Output,
+    layers: smithay::wayland::shell::wlr_layer::WlrLayerShellState,
+    pending_layers: Vec<WlSurface>,
     config: control::Config,
     next_id: u64,
     overview: Option<Camera>,
@@ -110,12 +117,18 @@ impl App {
     }
     fn motion(&mut self, time: u32) {
         let ptr = self.seat.get_pointer().unwrap();
-        let focus = self.hit().map(|(_, f)| f);
+        let layer = self.layer_hit();
+        let location = if layer.is_some() {
+            self.cursor
+        } else {
+            self.cam.world(self.cursor)
+        };
+        let focus = layer.or_else(|| self.hit().map(|(_, f)| f));
         ptr.motion(
             self,
             focus,
             &MotionEvent {
-                location: self.cam.world(self.cursor),
+                location,
                 serial: SERIAL.next_serial(),
                 time,
             },
@@ -184,7 +197,7 @@ impl App {
             InputEvent::PointerButton { event } => {
                 let button = event.button_code();
                 if event.state() == ButtonState::Pressed {
-                    let hit = self.hit();
+                    let hit = self.layer_hit().is_none().then(|| self.hit()).flatten();
                     if let Some((i, _)) = hit {
                         self.focus(i)
                     }
@@ -229,7 +242,7 @@ impl App {
                 if kb.modifier_state().ctrl {
                     self.destination = None;
                     self.cam.magnify((-y * 0.012).exp(), self.cursor);
-                } else if alt || self.hit().is_none() {
+                } else if alt || (self.layer_hit().is_none() && self.hit().is_none()) {
                     self.stop();
                     self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
                     self.dirty = true;
@@ -321,13 +334,18 @@ impl CompositorHandler for App {
     }
 
     fn client_compositor_state<'a>(&self, client: &'a Client) -> &'a CompositorClientState {
-        &client.get_data::<ClientState>().unwrap().compositor_state
+        if let Some(x) = client.get_data::<smithay::xwayland::XWaylandClientData>() {
+            &x.compositor_state
+        } else {
+            &client.get_data::<ClientState>().unwrap().compositor_state
+        }
     }
 
     fn commit(&mut self, surface: &WlSurface) {
         on_commit_buffer_handler::<Self>(surface);
         self.dirty = true;
         self.popups.commit(surface);
+        self.layer_commit(surface);
         if let Some(smithay::desktop::PopupKind::Xdg(p)) = self.popups.find_popup(surface)
             && !p.is_initial_configure_sent()
         {
@@ -391,7 +409,23 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let (mut backend, winit) = winit::init::<GlesRenderer>()?;
     backend.window().set_title("fliegen");
     let size = backend.window_size();
+    let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
+    let output = Output::new(
+        "FLIEGEN-1".into(),
+        PhysicalProperties {
+            size: (0, 0).into(),
+            subpixel: Subpixel::Unknown,
+            make: "fliegen".into(),
+            model: "nested".into(),
+        },
+    );
+    output.create_global::<App>(&dh);
     let mut app = App {
+        wm: None,
+        xshell: smithay::wayland::xwayland_shell::XWaylandShellState::new::<App>(&dh),
+        output: output.clone(),
+        layers: smithay::wayland::shell::wlr_layer::WlrLayerShellState::new::<App>(&dh),
+        pending_layers: vec![],
         config: control::Config::default(),
         next_id: 1,
         overview: None,
@@ -413,28 +447,25 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dirty: true,
         quit: false,
     };
-    let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
-    let output = Output::new(
-        "FLIEGEN-1".into(),
-        PhysicalProperties {
-            size: (0, 0).into(),
-            subpixel: Subpixel::Unknown,
-            make: "fliegen".into(),
-            model: "nested".into(),
-        },
-    );
-    output.create_global::<App>(&dh);
     let mut tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
     let mut previous = Size::default();
     let mut background = app.config.background;
     let socket = ListeningSocketSource::new_auto()?;
     let _endpoint = control::install(&handle, &socket.socket_name().to_string_lossy())?;
     println!("WAYLAND_DISPLAY={}", socket.socket_name().to_string_lossy());
+    let xdisplay = if std::env::var_os("FLIEGEN_XWAYLAND").is_some() {
+        let x = x11::start(&handle, &dh)?;
+        println!("DISPLAY={x}");
+        Some(x)
+    } else {
+        None
+    };
     if let Some(cmd) = std::env::args_os().nth(1) {
         std::process::Command::new(cmd)
             .args(std::env::args_os().skip(2))
             .env("WAYLAND_DISPLAY", socket.socket_name())
             .env_remove("DISPLAY")
+            .envs(xdisplay.map(|x| ("DISPLAY", x)))
             .spawn()?;
     }
     handle.insert_source(socket, |stream, _, app| {
@@ -506,6 +537,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             output.set_preferred(mode);
             tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
             previous = size;
+            smithay::desktop::layer_map_for_output(&output).arrange();
             app.arrange();
             app.dirty = true;
         }
@@ -522,6 +554,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let age = backend.buffer_age().unwrap_or(0);
         let (renderer, mut fb) = backend.bind()?;
         let mut elements = Vec::new();
+        app.render_layers(true, renderer, start.elapsed(), &mut elements);
         for v in app.views.iter().rev() {
             let bounds = v.win.bbox_with_popups();
             let p = app.cam.screen(v.pos + bounds.loc.to_f64());
@@ -550,6 +583,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             v.win
                 .send_frame(&output, start.elapsed(), None, |_, _| Some(output.clone()));
         }
+        app.render_layers(false, renderer, start.elapsed(), &mut elements);
         let result = tracker.render_output(
             renderer,
             &mut fb,
