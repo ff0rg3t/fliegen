@@ -1,5 +1,6 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod camera;
+mod layout;
 use camera::{Camera, P};
 use smithay::{
     backend::{
@@ -51,10 +52,19 @@ use std::{
     time::{Duration, Instant},
 };
 struct View {
+    id: u64,
+    column: Option<u64>,
+    goal: P,
+    speed: P,
+    requested: Option<(i32, i32)>,
     win: Window,
     pos: P,
 }
 struct App {
+    next_id: u64,
+    overview: Option<Camera>,
+    destination: Option<P>,
+    pan_speed: P,
     dh: DisplayHandle,
     compositor_state: CompositorState,
     xdg_shell_state: XdgShellState,
@@ -122,7 +132,28 @@ impl App {
                     event.state(),
                     SERIAL.next_serial(),
                     event.time_msec(),
-                    |_, _, _| FilterResult::Forward,
+                    |app, m, key| {
+                        if m.alt {
+                            use smithay::input::keyboard::Keysym as K;
+                            let cmd = match key.modified_sym() {
+                                K::Right => "next",
+                                K::Left => "prev",
+                                K::o => "overview",
+                                K::Home => "home",
+                                K::f => "float",
+                                K::t => "tile",
+                                K::g => "group",
+                                K::u => "ungroup",
+                                K::q => "close",
+                                _ => return FilterResult::Forward,
+                            };
+                            if event.state() == KeyState::Pressed {
+                                app.action(cmd);
+                            }
+                            return FilterResult::Intercept(());
+                        }
+                        FilterResult::Forward
+                    },
                 );
             }
             InputEvent::PointerMotionAbsolute { event } => {
@@ -156,6 +187,10 @@ impl App {
                         self.focus(i)
                     }
                     if button == 0x112 || (alt && button == 0x110 && self.hit().is_some()) {
+                        self.stop();
+                        if button == 0x110 {
+                            self.action("float");
+                        }
                         self.drag = Some((button, self.cursor, Instant::now()));
                         self.cam.velocity = P::default();
                         return;
@@ -190,8 +225,10 @@ impl App {
                 let x = amount(Axis::Horizontal);
                 let y = amount(Axis::Vertical);
                 if kb.modifier_state().ctrl {
+                    self.destination = None;
                     self.cam.magnify((-y * 0.012).exp(), self.cursor);
                 } else if alt || self.hit().is_none() {
+                    self.stop();
                     self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
                     self.dirty = true;
                 } else {
@@ -219,12 +256,19 @@ impl XdgShellHandler for App {
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
         let n = self.views.len();
         let d = 48. + 32. * (n % 10) as f64;
-        surface.send_configure();
+        self.next_id += 1;
         self.views.push(View {
+            id: self.next_id,
+            column: Some(self.next_id),
+            goal: P::default(),
+            speed: P::default(),
+            requested: None,
             win: Window::new_wayland_window(surface),
             pos: self.cam.world((d, d).into()),
         });
+        self.arrange();
         self.focus(n);
+        self.center();
     }
     fn new_popup(&mut self, s: PopupSurface, p: PositionerState) {
         s.with_pending_state(|state| state.geometry = p.get_geometry());
@@ -344,6 +388,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     backend.window().set_title("fliegen");
     let size = backend.window_size();
     let mut app = App {
+        next_id: 1,
+        overview: None,
+        destination: None,
+        pan_speed: P::default(),
         dh: dh.clone(),
         compositor_state: CompositorState::new::<App>(&dh),
         xdg_shell_state: XdgShellState::new::<App>(&dh),
@@ -424,11 +472,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let dt = (now - last).as_secs_f64().min(0.05);
         last = now;
         moving = app.drag.is_none() && app.cam.step(dt);
+        moving |= app.animate(dt);
         app.dirty |= moving;
         app.popups.cleanup();
         let count = app.views.len();
         app.views.retain(|v| v.win.alive());
         if count != app.views.len() {
+            app.arrange();
             app.dirty = true;
             if !app.views.is_empty() {
                 app.focus(app.views.len() - 1);
@@ -449,6 +499,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             output.set_preferred(mode);
             tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
             previous = size;
+            app.arrange();
             app.dirty = true;
         }
         app.dh.flush_clients()?;
