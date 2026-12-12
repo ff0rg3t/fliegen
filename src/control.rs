@@ -1,16 +1,18 @@
 use super::*;
-use serde::Deserialize;
 use serde_json::{Value, json};
+use smithay::input::keyboard::Keysym;
 use smithay::reexports::calloop::{
     LoopHandle,
     timer::{TimeoutAction, Timer},
 };
+use std::collections::{BTreeMap, HashSet};
 use std::{env, fs, io, os::unix::net::UnixDatagram, path::PathBuf};
 
-#[derive(Deserialize, Debug, Clone, PartialEq)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
+
 pub struct Config {
     pub gap: i32,
+    pub binds: BTreeMap<Keysym, String>,
     pub minimap: bool,
     pub radius: f32,
     pub blur: f32,
@@ -24,6 +26,20 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             gap: 14,
+            binds: [
+                ("Right", "next"),
+                ("Left", "prev"),
+                ("o", "overview"),
+                ("Home", "home"),
+                ("f", "float"),
+                ("t", "tile"),
+                ("g", "group"),
+                ("u", "ungroup"),
+                ("q", "close"),
+            ]
+            .into_iter()
+            .map(|(k, v)| (key(k).unwrap(), v.into()))
+            .collect(),
             minimap: true,
             radius: 12.,
             blur: 0.,
@@ -41,16 +57,104 @@ fn config_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(".config"))
         .join("fliegen")
 }
+fn key(name: &str) -> Result<Keysym, String> {
+    match name {
+        "Right" => Ok(Keysym::Right),
+        "Left" => Ok(Keysym::Left),
+        "Home" => Ok(Keysym::Home),
+        k if k.len() == 1 && k.as_bytes()[0].is_ascii_alphanumeric() => {
+            Ok(Keysym::new(k.as_bytes()[0] as u32))
+        }
+        _ => Err(format!("unsupported Alt key {name}")),
+    }
+}
 fn parse(s: &str) -> Result<Config, String> {
-    let c: Config = toml::from_str(s).map_err(|e| e.to_string())?;
-    if !(0.0..=100.).contains(&c.radius)
-        || !(0.0..=12.).contains(&c.blur)
-        || !(0..=200).contains(&c.gap)
-        || !(0.1..=1.).contains(&c.column_width)
-        || !(0.05..=1.).contains(&c.opacity)
-        || c.background.iter().any(|v| !(0.0..=1.).contains(v))
-    {
-        return Err("invalid size or color".into());
+    let doc = s
+        .parse::<kdl::KdlDocument>()
+        .map_err(|e| format!("{e:?}"))?;
+    let mut c = Config::default();
+    let mut seen = HashSet::new();
+    for node in doc.nodes() {
+        let name = node.name().value();
+        if !seen.insert(name) || node.ty().is_some() {
+            return Err(format!("duplicate or typed setting {name}"));
+        }
+        if name == "binds" && node.entries().is_empty() {
+            let group = node.children().ok_or("binds needs a block")?;
+            c.binds.clear();
+            for binding in group.nodes() {
+                let k = key(binding.name().value())?;
+                let [entry] = binding.entries() else {
+                    return Err("expected one action per key".into());
+                };
+                let cmd = entry.value().as_string().ok_or("expected action name")?;
+                if binding.ty().is_some()
+                    || binding.children().is_some()
+                    || entry.name().is_some()
+                    || entry.ty().is_some()
+                    || !matches!(
+                        cmd,
+                        "next"
+                            | "prev"
+                            | "float"
+                            | "tile"
+                            | "group"
+                            | "ungroup"
+                            | "home"
+                            | "overview"
+                            | "close"
+                    )
+                    || c.binds.insert(k, cmd.into()).is_some()
+                {
+                    return Err(format!("invalid or duplicate binding {binding}"));
+                }
+            }
+            continue;
+        }
+        let args = node.entries();
+        if args.len() != if name == "background" { 3 } else { 1 }
+            || node.children().is_some()
+            || args.iter().any(|e| e.name().is_some() || e.ty().is_some())
+        {
+            return Err(format!("invalid arguments for {name}"));
+        }
+        let num = |i: usize, low: f64, high: f64| {
+            let x = args[i].value();
+            x.as_float()
+                .or_else(|| x.as_integer().map(|n| n as f64))
+                .filter(|n| (low..=high).contains(n))
+                .ok_or_else(|| format!("{name} expects {low}..{high}"))
+        };
+        let boolean = || {
+            args[0]
+                .value()
+                .as_bool()
+                .ok_or_else(|| format!("{name} expects #true or #false"))
+        };
+        match name {
+            "gap" => {
+                c.gap = args[0]
+                    .value()
+                    .as_integer()
+                    .filter(|n| (0..=200).contains(n))
+                    .ok_or("gap expects an integer in 0..200")? as i32
+            }
+            "column-width" => c.column_width = num(0, 0.1, 1.)?,
+            "background" => {
+                c.background = [
+                    num(0, 0., 1.)? as f32,
+                    num(1, 0., 1.)? as f32,
+                    num(2, 0., 1.)? as f32,
+                ]
+            }
+            "radius" => c.radius = num(0, 0., 100.)? as f32,
+            "blur" => c.blur = num(0, 0., 12.)? as f32,
+            "opacity" => c.opacity = num(0, 0.05, 1.)? as f32,
+            "floating" => c.floating = boolean()?,
+            "minimap" => c.minimap = boolean()?,
+            "shadows" => c.shadows = boolean()?,
+            _ => return Err(format!("unknown setting {name}")),
+        }
     }
     Ok(c)
 }
@@ -80,7 +184,7 @@ impl App {
  if !(0.001..=5.).contains(&z)||x.abs()>1e15||y.abs()>1e15{return Err("invalid camera".into())}
  self.stop();self.cam.pos=(x,y).into();self.cam.zoom=z;self.cam.target=z;self.overview=None;}
  }
- ["reload"]=>self.configure(&fs::read_to_string(config_dir().join("config.toml")).map_err(|e|e.to_string())?)?,
+ ["reload"]=>self.configure(&fs::read_to_string(config_dir().join("config.kdl")).map_err(|e|e.to_string())?)?,
  ["quit"]=>self.quit=true,
  [cmd] if self.action(cmd)=>{},
  _=>return Err("expected status, pan X Y, zoom FACTOR, focus ID, next, prev, tile, float, group, ungroup, overview, home, close, save NAME, restore NAME, reload or quit".into())
@@ -123,7 +227,7 @@ pub fn install(
             Ok(PostAction::Continue)
         },
     )?;
-    let file = config_dir().join("config.toml");
+    let file = config_dir().join("config.kdl");
     let mut last = None;
     handle.insert_source(Timer::immediate(), move |_, _, app| {
         let stamp = fs::metadata(&file).and_then(|m| m.modified()).ok();
@@ -143,12 +247,21 @@ pub fn install(
 mod tests {
     use super::*;
     #[test]
+    fn bindings_replace_defaults() {
+        let c = parse("binds { h prev; l next; }").unwrap();
+        assert_eq!(c.binds.len(), 2);
+        assert_eq!(c.binds[&Keysym::l], "next");
+        assert!(parse("binds { h prev; h next; }").is_err());
+        assert!(parse("gap 12;gap 30").is_err());
+        assert!(parse("background 0.3 0.2").is_err());
+    }
+    #[test]
     fn validate() {
-        assert!(parse("gap=-1").is_err());
-        assert!(parse("opacity=nan").is_err());
-        assert!(parse("typo=true").is_err());
+        assert!(parse("gap -1").is_err());
+        assert!(parse("opacity #nan").is_err());
+        assert!(parse("typo #true").is_err());
         assert_eq!(
-            parse(include_str!("../config.toml")).unwrap(),
+            parse(include_str!("../config.kdl")).unwrap(),
             Config::default()
         );
         assert!(number("inf").is_none());

@@ -1,0 +1,25 @@
+// Layout. Width is a fraction of the primary output.
+column-width 0.6
+gap 14
+floating #false
+
+// Appearance. Blur only affects inactive windows.
+background 0.043 0.055 0.082
+opacity 1.0
+minimap #true
+radius 12
+blur 0
+shadows #true
+
+// Optional. This block replaces all Alt shortcuts.
+binds {
+    Right "next"
+    Left "prev"
+    o "overview"
+    Home "home"
+    f "float"
+    t "tile"
+    g "group"
+    u "ungroup"
+    q "close"
+}

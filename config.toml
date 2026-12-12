@@ -1,9 +1,0 @@
-column_width = 0.6
-gap = 14
-floating = false
-opacity = 1.0
-background = [0.043, 0.055, 0.082]
-minimap = true
-radius = 12.0
-blur = 0.0
-shadows = true

@@ -172,22 +172,11 @@ impl App {
                     SERIAL.next_serial(),
                     time,
                     |app, m, key| {
-                        if m.alt {
-                            use smithay::input::keyboard::Keysym as K;
-                            let cmd = match key.modified_sym() {
-                                K::Right => "next",
-                                K::Left => "prev",
-                                K::o => "overview",
-                                K::Home => "home",
-                                K::f => "float",
-                                K::t => "tile",
-                                K::g => "group",
-                                K::u => "ungroup",
-                                K::q => "close",
-                                _ => return FilterResult::Forward,
-                            };
+                        if m.alt
+                            && let Some(cmd) = app.config.binds.get(&key.modified_sym()).cloned()
+                        {
                             if event.state == ElementState::Pressed {
-                                app.action(cmd);
+                                app.action(&cmd);
                             }
                             return FilterResult::Intercept(());
                         }

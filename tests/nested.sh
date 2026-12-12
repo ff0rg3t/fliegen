@@ -28,10 +28,10 @@ fliegenctl home
 fliegenctl restore test
 fliegenctl status | grep '"x":123.0'
 fliegenctl zoom 2
-echo 'gap=37' >"$XDG_CONFIG_HOME/fliegen/config.toml"
+echo 'gap 37' >"$XDG_CONFIG_HOME/fliegen/config.kdl"
 sleep 1
 fliegenctl status | grep '"gap":37' | grep '"zoom":2.0'
-echo 'gap=-1' >"$XDG_CONFIG_HOME/fliegen/config.toml"
+echo 'gap -1' >"$XDG_CONFIG_HOME/fliegen/config.kdl"
 sleep 1
 fliegenctl status | grep '"gap":37'
 fliegenctl quit
