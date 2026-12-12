@@ -67,7 +67,7 @@ impl App {
         top: bool,
         r: &mut GlesRenderer,
         time: Duration,
-        elements: &mut Vec<RescaleRenderElement<WaylandSurfaceRenderElement<GlesRenderer>>>,
+        elements: &mut Vec<effects::Scene>,
     ) {
         let map = layer_map_for_output(&self.output);
         for level in if top {
@@ -84,7 +84,7 @@ impl App {
                         1.0.into(),
                         1.,
                     ) {
-                        elements.push(RescaleRenderElement::from_element(e, loc, 1.));
+                        elements.push(RescaleRenderElement::from_element(e, loc, 1.).into());
                     }
                     l.send_frame(&self.output, time, None, |_, _| Some(self.output.clone()));
                 }

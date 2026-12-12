@@ -1,6 +1,7 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod camera;
 mod control;
+mod effects;
 mod layers;
 mod layout;
 mod x11;
@@ -450,6 +451,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
     let mut previous = Size::default();
     let mut background = app.config.background;
+    let mut effects = effects::Effects::new(backend.renderer())?;
+    let mut prev_style = None;
     let socket = ListeningSocketSource::new_auto()?;
     let _endpoint = control::install(&handle, &socket.socket_name().to_string_lossy())?;
     println!("WAYLAND_DISPLAY={}", socket.socket_name().to_string_lossy());
@@ -547,13 +550,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         app.dirty = false;
         app.motion(start.elapsed().as_millis() as u32);
-        if background != app.config.background {
+        let style = (
+            app.config.radius,
+            app.config.blur,
+            app.views.last().map(|v| v.id),
+        );
+        if background != app.config.background || prev_style != Some(style) {
+            prev_style = Some(style);
             tracker = OutputDamageTracker::new(size, 1., Transform::Flipped180);
             background = app.config.background;
         }
         let age = backend.buffer_age().unwrap_or(0);
         let (renderer, mut fb) = backend.bind()?;
         let mut elements = Vec::new();
+        effects.minimap(&app, &mut elements);
         app.render_layers(true, renderer, start.elapsed(), &mut elements);
         for v in app.views.iter().rev() {
             let bounds = v.win.bbox_with_popups();
@@ -578,7 +588,22 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
                     app.config.opacity,
                 )
             {
-                elements.push(RescaleRenderElement::from_element(e, loc, z));
+                let blur = if app.views.last().is_some_and(|last| last.id == v.id) {
+                    0.
+                } else {
+                    app.config.blur
+                };
+                elements.push(
+                    effects::Styled {
+                        inner: RescaleRenderElement::from_element(e, loc, z),
+                        shader: effects.shader.clone(),
+                        effect: (app.config.radius * z as f32, blur),
+                    }
+                    .into(),
+                );
+            }
+            if app.config.shadows {
+                effects.shade(v, app.cam, &mut elements);
             }
             v.win
                 .send_frame(&output, start.elapsed(), None, |_, _| Some(output.clone()));

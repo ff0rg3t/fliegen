@@ -11,6 +11,10 @@ use std::{env, fs, io, os::unix::net::UnixDatagram, path::PathBuf};
 #[serde(default, deny_unknown_fields)]
 pub struct Config {
     pub gap: i32,
+    pub minimap: bool,
+    pub radius: f32,
+    pub blur: f32,
+    pub shadows: bool,
     pub column_width: f64,
     pub opacity: f32,
     pub background: [f32; 3],
@@ -20,6 +24,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             gap: 14,
+            minimap: true,
+            radius: 12.,
+            blur: 0.,
+            shadows: true,
             column_width: 0.6,
             opacity: 1.,
             background: [0.043, 0.055, 0.082],
@@ -35,7 +43,9 @@ fn config_dir() -> PathBuf {
 }
 fn parse(s: &str) -> Result<Config, String> {
     let c: Config = toml::from_str(s).map_err(|e| e.to_string())?;
-    if !(0..=200).contains(&c.gap)
+    if !(0.0..=100.).contains(&c.radius)
+        || !(0.0..=12.).contains(&c.blur)
+        || !(0..=200).contains(&c.gap)
         || !(0.1..=1.).contains(&c.column_width)
         || !(0.05..=1.).contains(&c.opacity)
         || c.background.iter().any(|v| !(0.0..=1.).contains(v))
