@@ -9,6 +9,7 @@ use winit::{
 };
 mod control;
 mod effects;
+mod launch;
 mod layers;
 mod layout;
 mod x11;
@@ -71,6 +72,8 @@ struct View {
     pos: P,
 }
 struct App {
+    layer_focused: bool,
+    session: launch::Session,
     skip_release: Option<u32>,
     dma: smithay::wayland::dmabuf::DmabufState,
     renderer: std::cell::RefCell<GlesRenderer>,
@@ -113,10 +116,11 @@ impl App {
                 t.send_pending_configure();
             }
         }
-        self.seat
-            .get_keyboard()
-            .unwrap()
-            .set_focus(self, surface, SERIAL.next_serial());
+        self.seat.get_keyboard().unwrap().set_focus(
+            self,
+            self.exclusive_layer().or(surface),
+            SERIAL.next_serial(),
+        );
         self.dirty = true;
     }
     fn hit(&self) -> Option<(usize, (WlSurface, P))> {
@@ -180,7 +184,11 @@ impl App {
             WindowEvent::DoubleTapGesture { .. } => {
                 self.action("overview");
             }
-            WindowEvent::KeyboardInput { event, .. } if !event.repeat => {
+            WindowEvent::KeyboardInput {
+                event,
+                is_synthetic: false,
+                ..
+            } if !event.repeat => {
                 let Some(code) = event.physical_key.to_scancode() else {
                     return;
                 };
@@ -232,7 +240,9 @@ impl App {
                     MouseButton::Other(b) => b as u32,
                 };
                 if state == ElementState::Pressed {
-                    let hit = self.layer_hit().is_none().then(|| self.hit()).flatten();
+                    let hit = (self.layer_hit().is_none() && self.exclusive_layer().is_none())
+                        .then(|| self.hit())
+                        .flatten();
                     if let Some((i, _)) = hit {
                         self.focus(i);
                         if button == 0x110
@@ -244,7 +254,9 @@ impl App {
                             return;
                         }
                     }
-                    if button == 0x112 || (alt && button == 0x110 && self.hit().is_some()) {
+                    if self.layer_hit().is_none()
+                        && (button == 0x112 || (alt && button == 0x110 && self.hit().is_some()))
+                    {
                         self.stop();
                         if button == 0x110 {
                             self.action("float");
@@ -463,6 +475,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let size = heads[0].size();
     let mut app = App {
+        layer_focused: false,
+        session: launch::Session::default(),
         skip_release: None,
         dma: buffers::setup(&dh, &renderer),
         renderer: std::cell::RefCell::new(renderer),
@@ -507,13 +521,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     } else {
         None
     };
+    app.session.socket = socket.socket_name().to_owned();
+    app.session.xdisplay = xdisplay;
     if let Some(cmd) = std::env::args_os().nth(1) {
-        std::process::Command::new(cmd)
-            .args(std::env::args_os().skip(2))
-            .env("WAYLAND_DISPLAY", socket.socket_name())
-            .env_remove("DISPLAY")
-            .envs(xdisplay.map(|x| ("DISPLAY", x)))
-            .spawn()?;
+        app.session.spawn(cmd, std::env::args_os().skip(2))?;
     }
     handle.insert_source(socket, |stream, _, app| {
         if let Err(e) = app
@@ -578,7 +589,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         moving = app.drag.is_none() && app.cam.step(dt);
         moving |= app.animate(dt);
         app.dirty |= moving;
+        app.session.reap();
         app.popups.cleanup();
+        app.sync_layer_focus();
         let count = app.views.len();
         app.views.retain(|v| v.win.alive());
         if count != app.views.len() {

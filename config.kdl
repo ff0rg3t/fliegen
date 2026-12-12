@@ -11,8 +11,12 @@ radius 12
 blur 0
 shadows #true
 
+launcher "fuzzel"
+
 // Optional. This block replaces all Alt shortcuts.
 binds {
+    Space "launcher"
+    Return "terminal"
     Right "next"
     Left "prev"
     o "overview"

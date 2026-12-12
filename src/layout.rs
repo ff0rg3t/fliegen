@@ -124,6 +124,17 @@ impl App {
     }
     pub fn action(&mut self, cmd: &str) -> bool {
         match cmd {
+            "launcher" => {
+                if let Err(err) = self.launch() {
+                    eprintln!("launcher: {err}");
+                }
+            }
+            "terminal" => {
+                if let Err(err) = self.session.spawn("kitty".into(), []) {
+                    eprintln!("kitty: {err}");
+                }
+            }
+
             "home" => {
                 self.stop();
                 self.cam = Camera::default();

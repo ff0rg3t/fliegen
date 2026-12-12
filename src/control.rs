@@ -12,6 +12,7 @@ use std::{env, fs, io, os::unix::net::UnixDatagram, path::PathBuf};
 
 pub struct Config {
     pub gap: i32,
+    pub launcher: Vec<String>,
     pub binds: BTreeMap<Keysym, String>,
     pub minimap: bool,
     pub radius: f32,
@@ -26,7 +27,10 @@ impl Default for Config {
     fn default() -> Self {
         Self {
             gap: 14,
+            launcher: vec!["fuzzel".into()],
             binds: [
+                ("Space", "launcher"),
+                ("Return", "terminal"),
                 ("Right", "next"),
                 ("Left", "prev"),
                 ("o", "overview"),
@@ -59,6 +63,8 @@ fn config_dir() -> PathBuf {
 }
 fn key(name: &str) -> Result<Keysym, String> {
     match name {
+        "Space" => Ok(Keysym::space),
+        "Return" => Ok(Keysym::Return),
         "Right" => Ok(Keysym::Right),
         "Left" => Ok(Keysym::Left),
         "Home" => Ok(Keysym::Home),
@@ -78,6 +84,28 @@ fn parse(s: &str) -> Result<Config, String> {
         let name = node.name().value();
         if !seen.insert(name) || node.ty().is_some() {
             return Err(format!("duplicate or typed setting {name}"));
+        }
+        if name == "launcher" && node.children().is_none() {
+            let args = node
+                .entries()
+                .iter()
+                .map(|entry| {
+                    if entry.ty().is_some() || entry.name().is_some() {
+                        return Err("launcher takes positional strings");
+                    }
+                    entry
+                        .value()
+                        .as_string()
+                        .filter(|v| !v.contains('\0'))
+                        .map(str::to_owned)
+                        .ok_or("launcher takes strings")
+                })
+                .collect::<Result<Vec<_>, _>>()?;
+            if args.first().is_none_or(|a| a.trim().is_empty()) {
+                return Err("missing launcher program".into());
+            }
+            c.launcher = args;
+            continue;
         }
         if name == "binds" && node.entries().is_empty() {
             let group = node.children().ok_or("binds needs a block")?;
@@ -102,6 +130,8 @@ fn parse(s: &str) -> Result<Config, String> {
                             | "ungroup"
                             | "home"
                             | "overview"
+                            | "launcher"
+                            | "terminal"
                             | "close"
                     )
                     || c.binds.insert(k, cmd.into()).is_some()
@@ -241,11 +271,12 @@ impl App {
                 let text=fs::read_to_string(config_dir().join("config.kdl")).map_err(|e|e.to_string())?;
                 self.configure(&text)?;
             }
+            ["launcher"] => self.launch()?,
             ["quit"] => self.quit=true,
             [cmd] if self.action(cmd) => {}
             _ => return Err(concat!(
                 "expected status, pan X Y, zoom FACTOR, focus ID, next, prev, tile, ",
-                "float, group, ungroup, overview, home, close, save NAME, restore NAME, reload or quit"
+                "float, group, ungroup, overview, home, close, save NAME, restore NAME, launcher, terminal, reload or quit"
             ).into())
         }
         Ok(json!({"ok":true}))
@@ -312,6 +343,16 @@ mod tests {
         assert!(parse("binds { h prev; h next; }").is_err());
         assert!(parse("gap 12;gap 30").is_err());
         assert!(parse("background 0.3 0.2").is_err());
+    }
+    #[test]
+    fn launcher_args() {
+        assert_eq!(
+            parse(r#"launcher "rofi" "-show" "drun""#).unwrap().launcher,
+            ["rofi", "-show", "drun"]
+        );
+        for invalid in ["launcher", "launcher 42", "launcher \"\"", "launcher bad=1"] {
+            assert!(parse(invalid).is_err());
+        }
     }
     #[test]
     fn validate() {

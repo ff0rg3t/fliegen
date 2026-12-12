@@ -25,6 +25,7 @@ The optional command and its arguments run with the new display environment. The
 
 | Input | Action |
 | --- | --- |
+| Alt + Space / Return | Open the app launcher / start Kitty |
 | Middle drag | Pan with inertia |
 | Alt + scroll, or scroll on empty space | Pan on both axes |
 | Ctrl + scroll | Zoom toward the pointer |
@@ -49,7 +50,7 @@ minimap #true
 blur 1.5
 ```
 
-KDL v2 booleans use `#true` and `#false`. A `binds` block replaces all Alt bindings. Use a single ASCII letter or digit, Left, Right or Home. The example lists all bindable actions. Width is a fraction from 0.1 to 1.0. Gap is 0–200 pixels. Radius is 0–100 pixels. Opacity is 0.05–1. Background takes three values from 0 to 1. Blur samples inactive window textures at a radius of 0–12 pixels and defaults to zero. Shadows can be disabled with `shadows #false`.
+KDL v2 booleans use `#true` and `#false`. A `binds` block replaces all Alt bindings. Use a single ASCII letter or digit, Space, Return, Left, Right or Home. The example lists all bindable actions. Width is a fraction from 0.1 to 1.0. Gap is 0–200 pixels. Radius is 0–100 pixels. Opacity is 0.05–1. Background takes three values from 0 to 1. Blur samples inactive window textures at a radius of 0–12 pixels and defaults to zero. Shadows can be disabled with `shadows #false`.
 
 ## IPC
 
@@ -83,3 +84,11 @@ These tests require Xvfb, xauth, Python 3, zenity, Xwayland, xterm, Waybar and j
 The event loop sleeps between input, client work, configuration checks and animation ticks. Each output owns an EGL surface and a Smithay damage tracker. The compositor rejects offscreen bounding boxes before assembling render elements. Clients can use shared memory or DMA-BUF where the EGL driver supports import.
 
 The canvas design draws on [vxwm's per-tag offsets](https://github.com/wh1tepearll/vxwm/tree/e3c929a/modules/infinitetags) and [Niri's scrolling columns](https://github.com/YaLTeR/niri/blob/87b8944/src/layout/scrolling.rs). fliegen keeps camera transforms separate from window coordinates and tracks column membership independently of stacking order. Smithay example and EGL integration code are covered by [LICENSE-Smithay](LICENSE-Smithay). See [LICENSE](LICENSE) for project licensing.
+
+## Application launcher
+
+Install Fuzzel and use Alt + Space or `fliegenctl launcher`. Start typing, press Enter to launch or Escape to cancel. Alt + Return opens Kitty. Both commands inherit the nested display. Existing single-instance applications may reuse their host process over D-Bus.
+
+Set `launcher "rofi" "-show" "drun"` for a Wayland-capable Rofi or `launcher "wofi" "--show" "drun"` for Wofi in config.kdl. Arguments are passed directly without shell evaluation. Fuzzel uses its own settings by default. To use the bundled theme set `FLIEGEN_FUZZEL_CONFIG="$PWD/examples/fuzzel.ini"` before launching fliegen.
+
+With Fuzzel 1.15+, xdotool and the nested test dependencies, run `xvfb-run -a bash tests/launcher.sh` to check keyboard input, application search and display inheritance.
