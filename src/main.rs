@@ -92,6 +92,7 @@ struct App {
     pending_layers: Vec<WlSurface>,
     config: control::Config,
     next_id: u64,
+    transition: Option<camera::Transition>,
     overview: Option<Camera>,
     destination: Option<P>,
     pan_speed: P,
@@ -187,6 +188,12 @@ impl App {
                     if app.nav.intercepted.remove(&code) {
                         return FilterResult::Intercept(String::new());
                     }
+                } else if app.native.is_some()
+                    && app.session.has_shell()
+                    && let Some(message) = shortcuts::media(code, physical, m)
+                {
+                    app.nav.intercepted.insert(code);
+                    return FilterResult::Intercept(format!("noctalia {message}"));
                 } else if let Some(cmd) = shortcuts::binding(physical, m).or_else(|| {
                     if m.alt && !m.logo && !m.ctrl {
                         app.config.binds.get(&key.modified_sym()).cloned()
@@ -203,7 +210,13 @@ impl App {
         if let Some(cmd) = cmd
             && !cmd.is_empty()
         {
-            self.action(&cmd);
+            if let Some(message) = cmd.strip_prefix("noctalia ") {
+                if let Err(e) = self.session.message(message) {
+                    eprintln!("Noctalia: {e}");
+                }
+            } else {
+                self.action(&cmd);
+            }
         }
     }
     fn move_cursor(&mut self, time: u32) {
@@ -239,8 +252,14 @@ impl App {
                     && !logo
                     && let Some(old) = self.overview.take()
                 {
+                    let from = self.cam;
                     self.cam = old;
                     self.reveal(false);
+                    if let Some(pos) = self.destination.take() {
+                        self.cam.pos = pos;
+                    }
+                    self.transition = Some(camera::Transition::new(from, self.cam));
+                    self.cam = from;
                     self.skip_release = Some(button);
                     return;
                 }
@@ -303,6 +322,7 @@ impl App {
                 "workspace-prev"
             });
         } else if self.nav.fullscreen().is_none() && kb.modifier_state().ctrl {
+            self.transition = None;
             self.destination = None;
             self.cam.magnify((-y * 0.012).exp(), self.cursor);
             self.dirty = true;
@@ -347,6 +367,7 @@ impl App {
             }
             WindowEvent::RedrawRequested | WindowEvent::Resized(_) => self.dirty = true,
             WindowEvent::PinchGesture { delta, .. } if self.nav.fullscreen().is_none() => {
+                self.transition = None;
                 self.destination = None;
                 self.cam.magnify(delta.exp(), self.cursor);
                 self.dirty = true;
@@ -643,6 +664,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         pending_layers: vec![],
         config: control::Config::default(),
         next_id: 1,
+        transition: None,
         overview: None,
         destination: None,
         pan_speed: P::default(),
@@ -685,7 +707,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 
     if args.peek().is_some_and(|s| s == "--noctalia") {
         args.next();
-        app.session.start_noctalia()?;
+        app.session.start_noctalia(direct)?;
     }
     if let Some(cmd) = args.next() {
         app.session.spawn(cmd, args)?;

@@ -110,7 +110,19 @@ impl Session {
         Ok(())
     }
 
-    pub fn start_noctalia(&mut self) -> std::io::Result<()> {
+    pub fn has_shell(&self) -> bool {
+        self.noctalia.is_some()
+    }
+    pub fn message(&mut self, message: &str) -> std::io::Result<()> {
+        self.children.push(
+            self.shell()
+                .arg("msg")
+                .args(message.split_ascii_whitespace())
+                .spawn()?,
+        );
+        Ok(())
+    }
+    pub fn start_noctalia(&mut self, direct: bool) -> std::io::Result<()> {
         use std::{env, fs, path::PathBuf};
         let runtime = PathBuf::from(
             env::var_os("XDG_RUNTIME_DIR")
@@ -120,6 +132,9 @@ impl Session {
         let config = runtime.join("config/noctalia");
         fs::create_dir_all(&config)?;
         let mut profile = String::from(include_str!("../examples/noctalia.toml"));
+        if direct {
+            profile = profile.replace("enable_daemon = false", "enable_daemon = true");
+        }
         if let Some(path) = env::var_os("FLIEGEN_IRIS")
             && let Ok(text) = fs::read_to_string(path)
             && let Ok(iris) = serde_json::from_str::<serde_json::Value>(&text)

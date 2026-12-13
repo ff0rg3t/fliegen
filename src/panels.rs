@@ -34,7 +34,7 @@ struct List {
 struct Details {
     title: String,
     app_id: String,
-    flags: Vec<u8>,
+    flags: Vec<ft::State>,
     visible: bool,
 }
 impl Panels {
@@ -119,13 +119,13 @@ impl Panels {
             };
             let mut flags = Vec::new();
             if views.last().is_some_and(|last| last.id == v.id) {
-                flags.extend((ft::State::Activated as u32).to_ne_bytes());
+                flags.push(ft::State::Activated);
             }
             if nav.fullscreen() == Some(v.id) {
-                flags.extend((ft::State::Fullscreen as u32).to_ne_bytes());
+                flags.push(ft::State::Fullscreen);
             }
             if v.column.and_then(|c| nav.widths.get(&c)) == Some(&1.) {
-                flags.extend((ft::State::Maximized as u32).to_ne_bytes());
+                flags.push(ft::State::Maximized);
             }
             current.insert(
                 v.id,
@@ -180,15 +180,13 @@ impl Panels {
                         }
                     }
                 }
-                let mut flags = state.flags.clone();
-                if task.version() < 2 {
-                    flags = flags
-                        .chunks_exact(4)
-                        .filter(|b| *b != (ft::State::Fullscreen as u32).to_ne_bytes())
-                        .flatten()
-                        .copied()
-                        .collect();
-                }
+                let flags = state
+                    .flags
+                    .iter()
+                    .copied()
+                    .filter(|flag| task.version() >= 2 || *flag != ft::State::Fullscreen)
+                    .flat_map(|flag| (flag as u32).to_ne_bytes())
+                    .collect();
                 task.state(flags);
                 task.done();
                 *old = state.clone();

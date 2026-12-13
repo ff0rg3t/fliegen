@@ -45,7 +45,7 @@ fn slots(
     out
 }
 
-// Exact critically damped spring solution, stable even when a frame is missed.
+// Advance using the analytic solution even when a frame is missed.
 fn spring(pos: &mut P, speed: &mut P, target: P, dt: f64) -> bool {
     let d = *pos - target;
     if d.x.hypot(d.y) < 0.02 && speed.x.hypot(speed.y) < 0.5 {
@@ -54,11 +54,9 @@ fn spring(pos: &mut P, speed: &mut P, target: P, dt: f64) -> bool {
         *speed = P::default();
         return changed;
     }
-    let k = 300_f64.sqrt();
-    let e = (-k * dt).exp();
-    let b = *speed + d.upscale(k);
-    *pos = target + (d + b.upscale(dt)).upscale(e);
-    *speed = (*speed - b.upscale(k * dt)).upscale(e);
+    let (decay, sin, cos) = camera::spring_terms(dt);
+    *pos = target + d.upscale(cos + decay * sin) + speed.upscale(sin);
+    *speed = speed.upscale(cos - decay * sin) - d.upscale(300. * sin);
     true
 }
 impl App {
@@ -107,6 +105,12 @@ impl App {
                 active |= spring(&mut v.pos, &mut v.speed, v.goal, dt);
             }
         }
+        if let Some(t) = self.transition.as_mut() {
+            if !t.step(&mut self.cam, dt) {
+                self.transition = None;
+            }
+            active = true;
+        }
         if let Some(goal) = self.destination {
             if !spring(&mut self.cam.pos, &mut self.pan_speed, goal, dt) {
                 self.destination = None;
@@ -116,6 +120,7 @@ impl App {
         active
     }
     pub fn stop(&mut self) {
+        self.transition = None;
         self.destination = None;
         self.pan_speed = P::default();
         self.cam.velocity = P::default();
@@ -190,6 +195,7 @@ impl App {
             self.toggle_fullscreen();
         }
         if self.overview.is_some() && cmd != "overview" && cmd != "launcher" {
+            self.stop();
             self.cam = self.overview.take().unwrap();
         }
         match cmd {
@@ -230,16 +236,20 @@ impl App {
             "overview" => {
                 self.stop();
                 if let Some(old) = self.overview.take() {
-                    self.cam = old
+                    self.transition = Some(camera::Transition::new(self.cam, old));
                 } else if let Some((lo, hi)) = self.extents() {
                     self.overview = Some(self.cam);
                     let size = P::from((self.size.w as f64, self.size.h as f64));
                     let z = (size.x / (hi.x - lo.x + 80.))
                         .min(size.y / (hi.y - lo.y + 80.))
                         .clamp(0.001, 0.75);
-                    self.cam.zoom = z;
-                    self.cam.target = z;
-                    self.cam.pos = (lo + hi - size.downscale(z)).upscale(0.5);
+                    let goal = Camera {
+                        zoom: z,
+                        target: z,
+                        pos: (lo + hi - size.downscale(z)).upscale(0.5),
+                        ..Camera::default()
+                    };
+                    self.transition = Some(camera::Transition::new(self.cam, goal));
                 }
             }
             "next" | "prev" => {

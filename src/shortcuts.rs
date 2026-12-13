@@ -174,3 +174,29 @@ pub fn binding(key: PhysicalKey, m: &ModifiersState) -> Option<String> {
         .into(),
     )
 }
+
+// Linux input-event codes also cover the microphone key missing from winit.
+pub fn media(code: u32, physical: PhysicalKey, m: &ModifiersState) -> Option<&'static str> {
+    match code {
+        113 => return Some("volume-mute"),
+        114 => return Some("volume-down"),
+        115 => return Some("volume-up"),
+        248 => return Some("mic-mute"),
+        163 => return Some("media next"),
+        165 => return Some("media previous"),
+        164 | 200 | 201 => return Some("media toggle"),
+        _ => {}
+    }
+    if !m.logo {
+        return None;
+    }
+    match physical {
+        PhysicalKey::Code(KeyM) if m.shift => Some("volume-mute"),
+        PhysicalKey::Code(KeyP) if m.shift => Some("media toggle"),
+        PhysicalKey::Code(Space) if m.ctrl => Some("media toggle"),
+        PhysicalKey::Code(KeyN) if m.shift || m.alt => Some("media next"),
+        PhysicalKey::Code(KeyP) if m.alt => Some("media previous"),
+        PhysicalKey::Code(KeyB) if m.shift => Some("media previous"),
+        _ => None,
+    }
+}

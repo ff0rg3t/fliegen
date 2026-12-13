@@ -81,3 +81,66 @@ mod tests {
         assert!((a.pos.y - b.pos.y).abs() < 1e-8);
     }
 }
+
+// Interpolate the inverse view transform. A screen-space pivot shared by the
+// two endpoint cameras then stays fixed even for very wide canvases.
+pub struct Transition {
+    from: Camera,
+    to: Camera,
+    elapsed: f64,
+}
+impl Transition {
+    pub fn new(from: Camera, to: Camera) -> Self {
+        Self {
+            from,
+            to,
+            elapsed: 0.,
+        }
+    }
+    pub fn step(&mut self, cam: &mut Camera, dt: f64) -> bool {
+        self.elapsed += dt;
+        let (decay, sine, cosine) = spring_terms(self.elapsed);
+        let remaining = (cosine + decay * sine).clamp(0., 1.);
+        if remaining < 0.0001 {
+            *cam = self.to;
+            return false;
+        }
+        cam.zoom = (remaining / self.from.zoom + (1. - remaining) / self.to.zoom).recip();
+        cam.target = cam.zoom;
+        cam.pos = self.to.pos + (self.from.pos - self.to.pos).upscale(remaining);
+        true
+    }
+}
+// Exact damped spring with the Iris layout stiffness and damping ratio.
+pub fn spring_terms(t: f64) -> (f64, f64, f64) {
+    let decay = 0.98 * 300_f64.sqrt();
+    let frequency = (300. - decay * decay).sqrt();
+    let attenuation = (-decay * t).exp();
+    let (sin, cos) = (frequency * t).sin_cos();
+    (decay, attenuation * sin / frequency, attenuation * cos)
+}
+#[cfg(test)]
+mod transition_tests {
+    use super::*;
+    #[test]
+    fn overview_preserves_common_pivot_and_finishes() {
+        let mut cam = Camera::default();
+        let pivot = P::from((640., 400.));
+        let goal = Camera {
+            zoom: 0.25,
+            target: 0.25,
+            pos: pivot - pivot.downscale(0.25),
+            ..Camera::default()
+        };
+        let mut t = Transition::new(cam, goal);
+        for _ in 0..120 {
+            if !t.step(&mut cam, 1. / 120.) {
+                break;
+            }
+            let delta = cam.world(pivot) - pivot;
+            assert!(delta.x.hypot(delta.y) < 0.00001);
+        }
+        assert_eq!(cam.zoom, 0.25);
+        assert_eq!(cam.pos, goal.pos);
+    }
+}

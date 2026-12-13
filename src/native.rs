@@ -356,6 +356,7 @@ impl App {
             InputEvent::GesturePinchUpdate { event } if self.nav.fullscreen().is_none() => {
                 let scale = event.scale().max(0.01);
                 let old = std::mem::replace(&mut self.native.as_mut().unwrap().pinch, scale);
+                self.transition = None;
                 self.destination = None;
                 self.cam.magnify(scale / old, self.cursor);
                 self.dirty = true;

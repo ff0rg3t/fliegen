@@ -27,6 +27,8 @@ The Arch package installs `fliegen-session` and `/usr/share/wayland-sessions/fli
 
 For an unpackaged build, add the release directory to PATH as above and run `packaging/fliegen-session`. The lower-level command is `fliegen --drm --noctalia` or `fliegen --drm kitty`. Never remove the display variables to bypass the nested session guard. Super + Shift + E exits the session and disconnects its clients. Save work first. Ctrl + Alt + F1 through F12 request a VT switch.
 
+In native Noctalia sessions, hardware audio and playback keys, Super + Shift + M (mute), P (play/pause), N (next) and B (previous) use Noctalia and its on-screen display. Notifications are enabled only in the native profile. The nested profile leaves the host notification service alone.
+
 The backend uses libseat, libinput, GBM and EGL. It selects a single primary GPU, uses the fastest advertised refresh at the preferred resolution, and places connected monitors left to right at startup. A page flip paces each output. There is no display hotplug or session locker yet. Test from a local console before relying on the session. Virtual hardware testing uses QEMU/KVM, a virtio-gpu-gl display, seatd and an EGL Wayland client. Xvfb tests the separate nested backend.
 
 ## Navigation
@@ -68,7 +70,7 @@ Each workspace keeps its own windows and camera. IPC examples include `fliegenct
 | Alt + O / Home | Toggle overview / reset the camera |
 | Alt + Q | Ask the focused client to close |
 
-The minimap shows the primary viewport in mint and the focused window in blue. Host pinch, pan and double-tap events control zoom, pan and overview when delivered by the backend. On Linux, two-finger scrolling is the most portable gesture. The host may reserve some shortcuts.
+Overview animates to 75% scale or further out to fit the canvas. The minimap shows the primary viewport in mint and the focused window in blue. Host pinch, pan and double-tap events control zoom, pan and overview when delivered by the backend. On Linux, two-finger scrolling is the most portable gesture. The host may reserve some shortcuts.
 
 ## Configuration
 
