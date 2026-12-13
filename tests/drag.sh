@@ -13,14 +13,15 @@ export WAYLAND_DISPLAY=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$tmp/log")
 test -n "$WAYLAND_DISPLAY"
 host=$(xdotool search --name '^fliegen' | head -1)
 xdotool windowfocus "$host"
-sleep 2
+for i in {1..100}; do fliegenctl status | grep -Eq '"width":[1-9]' && break; sleep .1; done
+sleep 1
 fliegenctl status >"$tmp/before"
-xdotool mousemove --window "$host" 480 350 keydown alt mousedown 1
+xdotool mousemove --window "$host" 480 350 keydown super mousedown 1
 sleep .3
 xdotool mousemove --window "$host" 590 410
 sleep .35
 fliegenctl status >"$tmp/during"
-xdotool mouseup 1 keyup alt
+xdotool mouseup 1 keyup super
 sleep .3
 fliegenctl status >"$tmp/after"
 python - "$tmp" <<'PY'

@@ -10,3 +10,6 @@ serde_json="1"
 kdl = { version = "6.7", default-features = false }
 winit = { version = "0.30", default-features = false, features = ["wayland", "x11", "rwh_06"] }
 wayland-egl = "0.32"
+wayland-client = "0.31"
+wayland-backend = { version = "0.3", features = ["client_system"] }
+wayland-protocols = { version = "0.32", features = ["unstable", "client"] }

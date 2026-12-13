@@ -51,7 +51,7 @@ impl Default for Config {
             blur: 0.,
             shadows: true,
             column_width: 0.5,
-            min_width: 860,
+            min_width: 0,
             opacity: 1.,
             inactive_opacity: 0.9,
             background: [0.043, 0.055, 0.082],
@@ -227,7 +227,7 @@ impl App {
             })
             .collect();
         json!({
-            "windows": windows, "outputs": self.outputs.len(),
+            "workspace": self.nav.workspace, "fullscreen": self.nav.fullscreen(), "windows": windows, "outputs": self.outputs.len(),
             "x": self.cam.pos.x, "y": self.cam.pos.y, "zoom": self.cam.zoom,
             "overview": self.overview.is_some(), "gap": self.config.gap
         })

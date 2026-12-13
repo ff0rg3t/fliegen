@@ -2,6 +2,7 @@
 mod buffers;
 mod camera;
 mod host;
+mod shortcuts;
 use std::os::fd::AsFd;
 use winit::{
     event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent},
@@ -12,6 +13,7 @@ mod effects;
 mod launch;
 mod layers;
 mod layout;
+mod navigation;
 mod x11;
 use camera::{Camera, P};
 use smithay::{
@@ -72,6 +74,7 @@ struct View {
     pos: P,
 }
 struct App {
+    nav: navigation::Navigation,
     layer_focused: bool,
     session: launch::Session,
     skip_release: Option<u32>,
@@ -106,6 +109,13 @@ struct App {
 }
 impl App {
     fn focus(&mut self, index: usize) {
+        if self
+            .nav
+            .fullscreen()
+            .is_some_and(|id| self.views[index].id != id)
+        {
+            self.toggle_fullscreen();
+        }
         let v = self.views.remove(index);
         let surface = v.win.wl_surface().map(|s| s.into_owned());
         self.views.push(v);
@@ -126,6 +136,9 @@ impl App {
     fn hit(&self) -> Option<(usize, (WlSurface, P))> {
         let at = self.cam.world(self.cursor);
         self.views.iter().enumerate().rev().find_map(|(i, v)| {
+            if self.nav.fullscreen().is_some_and(|id| id != v.id) {
+                return None;
+            }
             let (s, loc) = v.win.surface_under(at - v.pos, WindowSurfaceType::ALL)?;
             Some((i, (s, v.pos + loc.to_f64())))
         })
@@ -154,11 +167,13 @@ impl App {
         let kb = self.seat.get_keyboard().unwrap();
         let ptr = self.seat.get_pointer().unwrap();
         let alt = kb.modifier_state().alt;
+        let logo = kb.modifier_state().logo;
         match event {
             WindowEvent::CloseRequested => self.quit = true,
             WindowEvent::Focused(false) => {
                 self.drag = None;
                 self.skip_release = None;
+                self.nav.intercepted.clear();
                 for code in kb.pressed_keys() {
                     kb.input::<(), _>(
                         self,
@@ -171,12 +186,12 @@ impl App {
                 }
             }
             WindowEvent::RedrawRequested | WindowEvent::Resized(_) => self.dirty = true,
-            WindowEvent::PinchGesture { delta, .. } => {
+            WindowEvent::PinchGesture { delta, .. } if self.nav.fullscreen().is_none() => {
                 self.destination = None;
                 self.cam.magnify(delta.exp(), self.cursor);
                 self.dirty = true;
             }
-            WindowEvent::PanGesture { delta, .. } => {
+            WindowEvent::PanGesture { delta, .. } if self.nav.fullscreen().is_none() => {
                 self.stop();
                 self.cam.pos -= P::from((delta.x as f64, delta.y as f64)).downscale(self.cam.zoom);
                 self.dirty = true;
@@ -192,24 +207,37 @@ impl App {
                 let Some(code) = event.physical_key.to_scancode() else {
                     return;
                 };
-                kb.input::<(), _>(
+                let cmd = kb.input::<String, _>(
                     self,
                     (code + 8).into(),
                     event.state.into(),
                     SERIAL.next_serial(),
                     time,
                     |app, m, key| {
-                        if m.alt
-                            && let Some(cmd) = app.config.binds.get(&key.modified_sym()).cloned()
-                        {
-                            if event.state == ElementState::Pressed {
-                                app.action(&cmd);
+                        if event.state == ElementState::Released {
+                            if app.nav.intercepted.remove(&code) {
+                                return FilterResult::Intercept(String::new());
                             }
-                            return FilterResult::Intercept(());
+                        } else if let Some(cmd) =
+                            shortcuts::binding(event.physical_key, m).or_else(|| {
+                                if m.alt && !m.logo && !m.ctrl {
+                                    app.config.binds.get(&key.modified_sym()).cloned()
+                                } else {
+                                    None
+                                }
+                            })
+                        {
+                            app.nav.intercepted.insert(code);
+                            return FilterResult::Intercept(cmd);
                         }
                         FilterResult::Forward
                     },
                 );
+                if let Some(cmd) = cmd
+                    && !cmd.is_empty()
+                {
+                    self.action(&cmd);
+                }
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = offset + P::from((position.x, position.y));
@@ -246,19 +274,25 @@ impl App {
                     if let Some((i, _)) = hit {
                         self.focus(i);
                         if button == 0x110
+                            && !alt
+                            && !logo
                             && let Some(old) = self.overview.take()
                         {
                             self.cam = old;
-                            self.center();
+                            self.reveal(false);
                             self.skip_release = Some(button);
                             return;
                         }
                     }
                     if self.layer_hit().is_none()
-                        && (button == 0x112 || (alt && button == 0x110 && self.hit().is_some()))
+                        && self.nav.fullscreen().is_none()
+                        && self.exclusive_layer().is_none()
+                        && (button == 0x112
+                            || ((alt || logo) && button == 0x110 && self.hit().is_some()))
                     {
                         self.stop();
                         if button == 0x110 {
+                            self.overview = None;
                             self.action("float");
                         }
                         self.drag = Some((button, self.cursor, Instant::now()));
@@ -296,11 +330,27 @@ impl App {
                     }
                     MouseScrollDelta::PixelDelta(p) => (-p.x, -p.y, AxisSource::Finger),
                 };
-                if kb.modifier_state().ctrl {
+                if logo && source == AxisSource::Wheel {
+                    self.action(if x.abs() > y.abs() {
+                        if x > 0. { "right" } else { "left" }
+                    } else if kb.modifier_state().ctrl {
+                        if y > 0. {
+                            "move-workspace-next"
+                        } else {
+                            "move-workspace-prev"
+                        }
+                    } else if y > 0. {
+                        "workspace-next"
+                    } else {
+                        "workspace-prev"
+                    });
+                } else if self.nav.fullscreen().is_none() && kb.modifier_state().ctrl {
                     self.destination = None;
                     self.cam.magnify((-y * 0.012).exp(), self.cursor);
                     self.dirty = true;
-                } else if alt || (self.layer_hit().is_none() && self.hit().is_none()) {
+                } else if self.nav.fullscreen().is_none()
+                    && (alt || (self.layer_hit().is_none() && self.hit().is_none()))
+                {
                     self.stop();
                     self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
                     self.dirty = true;
@@ -342,7 +392,35 @@ impl XdgShellHandler for App {
         self.arrange();
         self.focus(n);
         if !self.config.floating {
-            self.center();
+            self.reveal(false);
+        }
+    }
+    fn fullscreen_request(
+        &mut self,
+        s: ToplevelSurface,
+        _: Option<smithay::reexports::wayland_server::protocol::wl_output::WlOutput>,
+    ) {
+        if self.nav.fullscreen().is_none()
+            && self
+                .views
+                .last()
+                .is_some_and(|v| v.win.toplevel() == Some(&s))
+        {
+            self.action("fullscreen");
+        } else {
+            s.send_configure();
+        }
+    }
+    fn unfullscreen_request(&mut self, s: ToplevelSurface) {
+        if self.nav.fullscreen().is_some()
+            && self
+                .views
+                .last()
+                .is_some_and(|v| v.win.toplevel() == Some(&s))
+        {
+            self.toggle_fullscreen();
+        } else {
+            s.send_configure();
         }
     }
     fn new_popup(&mut self, s: PopupSurface, p: PositionerState) {
@@ -409,7 +487,11 @@ impl CompositorHandler for App {
         {
             let _ = p.send_configure();
         }
-        for v in &self.views {
+        for v in self
+            .views
+            .iter()
+            .chain(self.nav.hidden.values().flat_map(|(vs, _)| vs))
+        {
             if v.win.wl_surface().as_deref() == Some(surface) {
                 v.win.on_commit();
             }
@@ -462,12 +544,29 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let handle = events.handle();
     let mut seat_state = SeatState::new();
     let mut seat = seat_state.new_wl_seat(&dh, "fliegen");
-    seat.add_keyboard(Default::default(), 350, 30)?;
+    seat.add_keyboard(
+        smithay::input::keyboard::XkbConfig {
+            layout: "us,ru",
+            options: Some("grp:alt_shift_toggle".into()),
+            ..Default::default()
+        },
+        250,
+        50,
+    )?;
     seat.add_pointer();
     let mut host = winit::event_loop::EventLoop::new()?;
     smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<App>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
     let (renderer, mut heads) = host::open(&host, &dh)?;
+    let mut routing = if std::env::args_os()
+        .nth(1)
+        .is_some_and(|a| a == "--noctalia")
+        && std::env::var_os("FLIEGEN_HOST_SHORTCUTS").is_none()
+    {
+        shortcuts::Routing::new(&heads)
+    } else {
+        None
+    };
     let output = heads[0].output.clone();
     let mut x = 0;
     for head in &mut heads {
@@ -476,6 +575,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     let size = heads[0].size();
     let mut app = App {
+        nav: navigation::Navigation::default(),
         layer_focused: false,
         session: launch::Session::default(),
         skip_release: None,
@@ -509,6 +609,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quit: false,
     };
 
+    app.nav.workspace = 1;
     let mut background = app.config.background;
 
     let mut prev_style = None;
@@ -561,6 +662,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut last = start;
     let mut moving = false;
     while !app.quit {
+        if let Some(r) = routing.as_mut() {
+            r.pump();
+        }
         #[allow(deprecated)]
         host.pump_events(Some(Duration::ZERO), |ev, _| {
             if let winit::event::Event::WindowEvent { window_id, event } = ev
@@ -598,9 +702,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.session.reap();
         app.popups.cleanup();
         app.sync_layer_focus();
+        for (vs, _) in app.nav.hidden.values_mut() {
+            vs.retain(|v| v.win.alive());
+        }
         let count = app.views.len();
         app.views.retain(|v| v.win.alive());
         if count != app.views.len() {
+            if app
+                .nav
+                .fullscreen()
+                .is_some_and(|id| !app.views.iter().any(|v| v.id == id))
+            {
+                app.toggle_fullscreen();
+            }
             app.arrange();
             app.dirty = true;
             if !app.views.is_empty() {

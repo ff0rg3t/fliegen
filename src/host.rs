@@ -174,6 +174,10 @@ impl Head {
             effects.minimap(app, &mut elements);
         }
         for v in app.views.iter().rev() {
+            if app.nav.fullscreen().is_some_and(|id| id != v.id) {
+                v.win.output_leave(output);
+                continue;
+            }
             let bounds = v.win.bbox_with_popups();
             let p = cam.screen(v.pos + bounds.loc.to_f64());
             let z = cam.zoom;
@@ -207,12 +211,19 @@ impl Head {
                     effects::Styled {
                         inner: RescaleRenderElement::from_element(e, loc, z),
                         shader: effects.shader.clone(),
-                        effect: (app.config.radius * z as f32, blur),
+                        effect: (
+                            if app.nav.fullscreen().is_some() {
+                                0.
+                            } else {
+                                app.config.radius * z as f32
+                            },
+                            blur,
+                        ),
                     }
                     .into(),
                 );
             }
-            if app.config.shadows {
+            if app.config.shadows && app.nav.fullscreen().is_none() {
                 effects.shade(v, cam, &mut elements);
             }
             v.win

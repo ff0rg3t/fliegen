@@ -1,6 +1,6 @@
 // Layout. Width is a fraction of the primary output.
 column-width 0.5
-minimum-column-width 860
+minimum-column-width 0
 gap 25
 floating #false
 

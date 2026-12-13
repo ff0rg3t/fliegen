@@ -64,6 +64,9 @@ impl App {
             let map = layer_map_for_output(output);
             let offset = output.current_location().to_f64();
             for level in [Layer::Overlay, Layer::Top] {
+                if self.nav.fullscreen().is_some() && level == Layer::Top {
+                    continue;
+                }
                 if let Some(l) = map.layer_under(level, self.cursor - offset) {
                     let p = map.layer_geometry(l)?.loc.to_f64() + offset;
                     if let Some((s, o)) = l.surface_under(self.cursor - p, WindowSurfaceType::ALL) {
@@ -88,6 +91,9 @@ impl App {
         } else {
             [Layer::Bottom, Layer::Background]
         } {
+            if self.nav.fullscreen().is_some() && level == Layer::Top {
+                continue;
+            }
             for l in map.layers_on(level).rev() {
                 if let Some(g) = map.layer_geometry(l) {
                     let loc = g.loc.to_physical(1);
@@ -112,6 +118,9 @@ impl App {
         for output in &self.outputs {
             let map = layer_map_for_output(output);
             for level in [Layer::Overlay, Layer::Top] {
+                if self.nav.fullscreen().is_some() && level == Layer::Top {
+                    continue;
+                }
                 for layer in map.layers_on(level).rev() {
                     if layer.alive()
                         && layer.bbox().size.w > 0

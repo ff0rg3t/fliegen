@@ -97,8 +97,16 @@ impl Session {
     }
 
     pub fn panel(&mut self, panel: &str) -> std::io::Result<()> {
-        self.children
-            .push(self.shell().args(["msg", "panel-toggle", panel]).spawn()?);
+        if self.noctalia.is_none() {
+            return Err(std::io::Error::other("Noctalia is not running"));
+        }
+        let mut command = self.shell();
+        if panel == "settings" {
+            command.args(["msg", "settings-toggle"]);
+        } else {
+            command.args(["msg", "panel-toggle", panel]);
+        }
+        self.children.push(command.spawn()?);
         Ok(())
     }
 

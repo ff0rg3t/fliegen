@@ -388,7 +388,10 @@ dependencies = [
  "kdl",
  "serde_json",
  "smithay",
+ "wayland-backend",
+ "wayland-client",
  "wayland-egl",
+ "wayland-protocols",
  "winit",
 ]
 

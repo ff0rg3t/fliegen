@@ -81,12 +81,22 @@ impl App {
         if !popup {
             self.focus(self.views.len() - 1);
             if column.is_some() {
-                self.center();
+                self.reveal(false);
             }
         }
     }
     fn remove_x(&mut self, x: &X11Surface) {
+        for (vs, _) in self.nav.hidden.values_mut() {
+            vs.retain(|v| v.win.x11_surface() != Some(x));
+        }
         self.views.retain(|v| v.win.x11_surface() != Some(x));
+        if self
+            .nav
+            .fullscreen()
+            .is_some_and(|id| !self.views.iter().any(|v| v.id == id))
+        {
+            self.toggle_fullscreen();
+        }
         self.arrange();
         if !self.views.is_empty() {
             self.focus(self.views.len() - 1);

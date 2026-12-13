@@ -23,6 +23,30 @@ The optional command and its arguments run with the new display environment. The
 
 ## Navigation
 
+With `--noctalia`, fliegen asks the Wayland host to route shortcuts to the focused nested window. Use your host’s shortcut inhibition toggle (Super + Escape in the tested Niri configuration) to release them, or set `FLIEGEN_HOST_SHORTCUTS=1` before launch to keep host shortcuts. The Super bindings use physical key positions across the US and Russian layouts. Alt + Shift switches layouts.
+
+| Input | Action |
+| --- | --- |
+| Super + Space / Tab | Launcher / overview |
+| Super + T or Return / E / W | Kitty / Nautilus / Zen Browser |
+| Super + G / comma | Noctalia control center / settings |
+| Super + Q / Shift + Super + E | Close window / quit fliegen |
+| Alt + Tab / Alt + Shift + Tab | Next / previous window |
+| Super + H J K L or arrows | Focus left, down, up, right. Add Shift to reorder |
+| Super + Home / End | First / last column. Add Ctrl to move the column |
+| Super + A / Shift + Super + V | Toggle floating / switch between floating and tiled windows |
+| Super + left drag | Detach without resizing and move |
+| Super + D / F / C | Maximize column / fullscreen / center column |
+| Super + R / minus / equal | Cycle widths / narrow / widen |
+| Super + Shift + minus or equal / Super + Ctrl + R | Adjust a stacked window’s height / reset it |
+| Super + [ or ] | Join the adjacent column or split off on that side |
+| Super + 1–9, Page Up/Down, vertical wheel | Switch workspace. Add Ctrl to bring the column |
+| Super + horizontal wheel | Focus adjacent column |
+
+Each workspace keeps its own windows and camera. IPC examples include `fliegenctl workspace-2`, `fliegenctl move-workspace-3`, `fliegenctl toggle-floating`, `fliegenctl fullscreen` and `fliegenctl preset`. Status reports the visible workspace and fullscreen window ID.
+
+### Canvas controls and alternative shortcuts
+
 | Input | Action |
 | --- | --- |
 | Alt + Space / Return | Open the app launcher / start Kitty |
@@ -50,7 +74,7 @@ minimap #true
 blur 1.5
 ```
 
-KDL v2 booleans use `#true` and `#false`. A `binds` block replaces all Alt bindings. Use a single ASCII letter or digit, Space, Return, Left, Right or Home. The example lists all bindable actions. Width is a fraction from 0.1 to 1.0. Gap is 0–200 pixels. Radius is 0–100 pixels. Opacity is 0.05–1. Background takes three values from 0 to 1. Blur samples inactive window textures at a radius of 0–12 pixels and defaults to zero. Shadows can be disabled with `shadows #false`.
+KDL v2 booleans use `#true` and `#false`. A `binds` block replaces the alternative Alt bindings. Super shortcuts and Alt + Tab are built in. Use a single ASCII letter or digit, Space, Return, Left, Right or Home. The example lists all bindable actions. Width is a fraction from 0.1 to 1.0. Gap is 0–200 pixels. Radius is 0–100 pixels. Opacity is 0.05–1. Background takes three values from 0 to 1. Blur samples inactive window textures at a radius of 0–12 pixels and defaults to zero. Shadows can be disabled with `shadows #false`.
 
 ## IPC
 
@@ -97,4 +121,4 @@ With Fuzzel 1.15+, xdotool and the nested test dependencies, run `xvfb-run -a ba
 
 Install native Noctalia 5 and run `FLIEGEN_WALLPAPER="$HOME/Pictures/Wallpapers/waves.png" fliegen --noctalia`. The shell runs on the nested socket, using [a dedicated profile](examples/noctalia.toml) with a 38 px bar, auto-hiding dock, monochrome palette and application grid. The compositor reads KDL. Noctalia uses its own TOML format. The profile lives under XDG_RUNTIME_DIR, separately from your login session. Each launch regenerates the base profile. The launcher shortcut and `fliegenctl launcher` use the Noctalia panel while it runs.
 
-The default gap is 25 px, corner radius is 16 px and inactive opacity is 0.9. The minimap appears in overview. Set `minimum-column-width 0` for proportional columns even on narrow nested outputs. For a private integration test use `dbus-run-session -- xvfb-run -a bash tests/launcher.sh --noctalia`.
+The default gap is 25 px, corner radius is 16 px and inactive opacity is 0.9. The minimap appears in overview. Columns default to half the available width after gaps. Set `minimum-column-width` in pixels to enforce a lower bound. For a private integration test use `dbus-run-session -- xvfb-run -a bash tests/launcher.sh --noctalia`.

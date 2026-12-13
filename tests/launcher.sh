@@ -30,7 +30,7 @@ host=$(xdotool search --name '^fliegen' | head -1)
 if [[ "${1:-}" == --noctalia ]]; then sleep 3; fi
 xdotool windowfocus "$host"
 sleep .2
-xdotool key alt+space
+if [[ "${1:-}" == --noctalia ]]; then xdotool key super+space; else xdotool key alt+space; fi
 sleep 1
 xdotool type --delay 25 fliegenprobe
 xdotool key Return

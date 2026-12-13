@@ -1,27 +1,46 @@
 use super::*;
 use std::collections::BTreeMap;
 
-fn slots(cols: &[Option<u64>], width: i32, height: i32, gap: i32) -> Vec<Option<(P, (i32, i32))>> {
+fn slots(
+    cols: &[(u64, Option<u64>)],
+    nav: &navigation::Navigation,
+    config: &control::Config,
+    width: i32,
+    height: i32,
+) -> Vec<Option<(P, (i32, i32))>> {
     let mut groups = BTreeMap::<_, Vec<_>>::new();
-    for (i, c) in cols.iter().enumerate() {
+    for (i, &(_, c)) in cols.iter().enumerate() {
         if let Some(c) = c {
             groups.entry(c).or_default().push(i)
         }
     }
     let mut out = vec![None; cols.len()];
-    for (col, members) in groups.values().enumerate() {
-        let n = members.len() as i32;
-        let h = ((height - gap * (n + 1)) / n).max(1);
-        for (row, i) in members.iter().enumerate() {
-            out[*i] = Some((
-                (
-                    (gap + col as i32 * (width + gap)) as f64,
-                    (gap + row as i32 * (h + gap)) as f64,
-                )
-                    .into(),
-                (width, h),
-            ));
+    let gap = config.gap;
+    let mut x = gap;
+    let available = (width - 2 * gap).max(1);
+    for c in &nav.columns {
+        let Some(members) = groups.get(c) else {
+            continue;
+        };
+        let proportional = |fraction: f64| (((width - gap) as f64 * fraction).floor() as i32) - gap;
+        let w = if let Some(scale) = nav.widths.get(c) {
+            proportional(*scale)
+        } else {
+            proportional(config.column_width).max(config.min_width)
         }
+        .clamp(120, available.max(120));
+        let weight = |i: usize| nav.heights.get(&cols[i].0).copied().unwrap_or(1.);
+        let mut remaining: f64 = members.iter().map(|&i| weight(i)).sum();
+        let mut space = (height - gap * (members.len() as i32 + 1)).max(1);
+        let mut y = gap;
+        for &i in members {
+            let h = ((space as f64 * weight(i) / remaining).round() as i32).max(1);
+            out[i] = Some(((x as f64, y as f64).into(), (w, h)));
+            remaining -= weight(i);
+            space -= h;
+            y += h + gap;
+        }
+        x += w + gap;
     }
     out
 }
@@ -44,21 +63,25 @@ fn spring(pos: &mut P, speed: &mut P, target: P, dt: f64) -> bool {
 }
 impl App {
     pub fn arrange(&mut self) {
+        self.nav.sync(&self.views);
         let mut order: Vec<_> = self.views.iter_mut().collect();
-        order.sort_by_key(|v| v.id);
-        let cols: Vec<_> = order.iter().map(|v| v.column).collect();
+        order.sort_by_key(|v| self.nav.rows.iter().position(|&n| n == v.id));
+        let cols: Vec<_> = order.iter().map(|v| (v.id, v.column)).collect();
         let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
-        let boxes = slots(
-            &cols,
-            ((self.size.w as f64 * self.config.column_width) as i32)
-                .max(self.config.min_width.min(self.size.w - 2 * self.config.gap))
-                .max(120),
-            area.size.h,
-            self.config.gap,
-        );
+        let boxes = slots(&cols, &self.nav, &self.config, area.size.w, area.size.h);
         for (v, slot) in order.into_iter().zip(boxes) {
+            let fullscreen = self.nav.fullscreen() == Some(v.id);
+            let slot = if fullscreen {
+                Some((P::default(), self.size.into()))
+            } else {
+                slot
+            };
             if let Some((pos, size)) = slot {
-                v.goal = pos + area.loc.to_f64();
+                v.goal = if fullscreen {
+                    P::default()
+                } else {
+                    pos + area.loc.to_f64()
+                };
                 if let Some(x) = v.win.x11_surface() {
                     let _ = x.configure(smithay::utils::Rectangle::new(
                         v.goal.to_i32_round(),
@@ -79,7 +102,7 @@ impl App {
     pub fn animate(&mut self, dt: f64) -> bool {
         let mut active = false;
         for v in &mut self.views {
-            if v.column.is_some() {
+            if v.column.is_some() && self.nav.fullscreen() != Some(v.id) {
                 active |= spring(&mut v.pos, &mut v.speed, v.goal, dt);
             }
         }
@@ -98,18 +121,42 @@ impl App {
         self.cam.target = self.cam.zoom;
     }
     pub fn center(&mut self) {
-        self.stop();
-        if let Some(v) = self.views.last() {
-            let (w, h) = v.requested.unwrap_or_else(|| v.win.geometry().size.into());
-            let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
-            let mid = if v.column.is_some() { v.goal } else { v.pos };
-            self.destination = Some(
-                mid + P::from((w as f64, h as f64)).upscale(0.5)
-                    - (area.loc.to_f64()
-                        + P::from((area.size.w as f64, area.size.h as f64)).upscale(0.5))
-                    .downscale(self.cam.zoom),
-            );
+        self.reveal(true);
+    }
+    // Keep an already visible column still. Stack focus must not pan the column vertically.
+    pub fn reveal(&mut self, force: bool) {
+        if self.nav.fullscreen().is_some() {
+            return;
         }
+        self.stop();
+        let Some(v) = self.views.last() else { return };
+        let (w, h) = v.requested.unwrap_or_else(|| v.win.geometry().size.into());
+        let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
+        let zoom = self.cam.zoom;
+        let tiled = v.column.is_some();
+        let pos = if tiled { v.goal } else { v.pos };
+        let mut target = pos + P::from((w as f64, h as f64)).upscale(0.5)
+            - (area.loc.to_f64() + P::from((area.size.w as f64, area.size.h as f64)).upscale(0.5))
+                .downscale(zoom);
+        if tiled {
+            if zoom <= 1. {
+                target.y = 0.;
+            }
+            if !force
+                && self
+                    .views
+                    .iter()
+                    .any(|o| o.column.is_some() && o.column != v.column)
+            {
+                let left = pos.x - (area.loc.x + self.config.gap) as f64 / zoom;
+                let right =
+                    pos.x + w as f64 - (area.loc.x + area.size.w - self.config.gap) as f64 / zoom;
+                if right <= left {
+                    target.x = self.cam.pos.x.clamp(right, left);
+                }
+            }
+        }
+        self.destination = Some(target);
     }
     pub fn extents(&self) -> Option<(P, P)> {
         let mut lo = P::from((f64::INFINITY, f64::INFINITY));
@@ -125,7 +172,44 @@ impl App {
         (!self.views.is_empty()).then_some((lo, hi))
     }
     pub fn action(&mut self, cmd: &str) -> bool {
+        if self.nav.fullscreen().is_some()
+            && !matches!(
+                cmd,
+                "fullscreen"
+                    | "launcher"
+                    | "terminal"
+                    | "close"
+                    | "quit"
+                    | "settings"
+                    | "control-center"
+                    | "files"
+                    | "browser"
+            )
+        {
+            self.toggle_fullscreen();
+        }
+        if self.overview.is_some() && cmd != "overview" && cmd != "launcher" {
+            self.cam = self.overview.take().unwrap();
+        }
         match cmd {
+            "quit" => self.quit = true,
+            "fullscreen" => self.toggle_fullscreen(),
+            "center" => self.center(),
+            "files" | "browser" => {
+                let exe = if cmd == "files" {
+                    "nautilus"
+                } else {
+                    "zen-browser"
+                };
+                if let Err(e) = self.session.spawn(exe.into(), []) {
+                    eprintln!("{exe}: {e}")
+                }
+            }
+            "settings" | "control-center" => {
+                if let Err(e) = self.session.panel(cmd) {
+                    eprintln!("{cmd}: {e}")
+                }
+            }
             "launcher" => {
                 if let Err(err) = self.launch() {
                     eprintln!("launcher: {err}");
@@ -169,14 +253,13 @@ impl App {
                     let n = ids.len();
                     let next = ids[(i + if cmd == "next" { 1 } else { n - 1 }) % n].1;
                     self.focus(self.views.iter().position(|v| v.id == next).unwrap());
-                    self.center();
+                    self.reveal(false);
                 }
             }
             "float" | "tile" | "group" | "ungroup" => {
                 // A column may still hold peers after its original owner leaves.
-                if cmd == "ungroup"
+                if matches!(cmd, "ungroup" | "tile")
                     && let Some(view) = self.views.last()
-                    && view.column == Some(view.id)
                 {
                     let id = view.id;
                     if let Some(peer) = self
@@ -220,7 +303,7 @@ impl App {
                     }
                     self.arrange();
                     if cmd != "float" {
-                        self.center();
+                        self.reveal(false);
                     }
                 }
             }
@@ -231,6 +314,7 @@ impl App {
                     let _ = x.close();
                 }
             }
+            cmd if self.navigate(cmd) => {}
             _ => return false,
         }
         self.dirty = true;
@@ -242,7 +326,20 @@ mod tests {
     use super::*;
     #[test]
     fn groups_share_one_column() {
-        let r = slots(&[Some(4), None, Some(4), Some(8)], 500, 800, 10);
+        let mut nav = navigation::Navigation::default();
+        nav.columns = vec![4, 8];
+        let config = control::Config {
+            gap: 10,
+            min_width: 0,
+            ..Default::default()
+        };
+        let r = slots(
+            &[(4, Some(4)), (5, None), (6, Some(4)), (8, Some(8))],
+            &nav,
+            &config,
+            1030,
+            800,
+        );
         assert_eq!(r[0], Some(((10., 10.).into(), (500, 385))));
         assert_eq!(r[1], None);
         assert_eq!(r[2].unwrap().0.y, 405.);

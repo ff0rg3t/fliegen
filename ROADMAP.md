@@ -5,6 +5,8 @@
 - [x] XDG windows, pointer and keyboard input, clipboard focus, shared memory and DMA-BUF import
 - [x] Two-axis camera, cursor-relative zoom, inertia, spring transitions, overview, minimap and bookmarks
 - [x] Scrolling columns, stacked groups and floating windows
+- [x] Niri-style keyboard navigation, workspace cameras, column sizing and fullscreen
+- [x] Native Noctalia 5 integration with launcher, dock and wallpaper profile
 - [x] EGL damage tracking per host window, visibility culling, rounded textures, shadows and inactive-window blur
 - [x] KDL v2 live reload, custom Alt bindings, IPC, fliegenctl, Waybar example and optional XWayland
 - [x] Nested integration tests, CI workflow and Arch packaging
