@@ -204,11 +204,16 @@ impl App {
                         _ => Some(v.id),
                     };
                     if v.column.is_none() {
-                        v.requested = None;
+                        // An unspecified XDG size lets Kitty restore its startup size.
+                        // Pin the committed logical content size, independent of camera zoom.
+                        let size = v.win.geometry().size;
                         v.speed = P::default();
-                        if let Some(t) = v.win.toplevel() {
-                            t.with_pending_state(|s| s.size = None);
-                            t.send_pending_configure();
+                        if size.w > 0 && size.h > 0 {
+                            v.requested = Some(size.into());
+                            if let Some(t) = v.win.toplevel() {
+                                t.with_pending_state(|s| s.size = Some(size));
+                                t.send_pending_configure();
+                            }
                         }
                     }
                     self.arrange();
