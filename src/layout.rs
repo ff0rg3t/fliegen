@@ -54,7 +54,7 @@ fn spring(pos: &mut P, speed: &mut P, target: P, dt: f64) -> bool {
         *speed = P::default();
         return changed;
     }
-    let k = 20.;
+    let k = 300_f64.sqrt();
     let e = (-k * dt).exp();
     let b = *speed + d.upscale(k);
     *pos = target + (d + b.upscale(dt)).upscale(e);
@@ -63,6 +63,7 @@ fn spring(pos: &mut P, speed: &mut P, target: P, dt: f64) -> bool {
 }
 impl App {
     pub fn arrange(&mut self) {
+        self.panels.changed = true;
         self.nav.sync(&self.views);
         let mut order: Vec<_> = self.views.iter_mut().collect();
         order.sort_by_key(|v| self.nav.rows.iter().position(|&n| n == v.id));
@@ -235,7 +236,7 @@ impl App {
                     let size = P::from((self.size.w as f64, self.size.h as f64));
                     let z = (size.x / (hi.x - lo.x + 80.))
                         .min(size.y / (hi.y - lo.y + 80.))
-                        .clamp(0.001, 1.);
+                        .clamp(0.001, 0.75);
                     self.cam.zoom = z;
                     self.cam.target = z;
                     self.cam.pos = (lo + hi - size.downscale(z)).upscale(0.5);

@@ -1,7 +1,7 @@
-# Private Noctalia 5 profile for the nested fliegen display.
+# Private Noctalia 5 profile for fliegen.
 [shell]
 setup_wizard_enabled = false
-font_family = "Geist"
+font_family = "Roboto Flex"
 offline_mode = true
 polkit_agent = false
 clipboard_enabled = false
@@ -55,40 +55,48 @@ radius = 19
 widget_spacing = 8
 reserve_space = true
 shadow = true
-start = ["launcher", "canvas", "terminal"]
+start = ["launcher", "workspaces", "active_window"]
 center = ["clock"]
-end = ["media", "network", "volume", "control-center"]
+end = ["media", "tray", "notifications", "network", "volume", "control-center"]
 
 [widget.clock]
 format = "{:%a, %d %b   ·   %H:%M}"
 
-[widget.canvas]
-type = "custom_button"
-glyph = "layout-grid"
-label = "fliegen"
-tooltip = "Overview · scroll to switch windows"
-[widget.canvas.actions]
-left = "exec fliegenctl overview"
-right = "exec fliegenctl home"
-scroll_up = "exec fliegenctl prev"
-scroll_down = "exec fliegenctl next"
+[widget.workspaces]
+style = "regular"
+show_labels = true
+label_source = "name"
+show_icons = false
+hide_when_empty = false
+change_color_on_hover = true
 
-[widget.terminal]
-type = "custom_button"
-glyph = "terminal"
-tooltip = "Kitty"
-[widget.terminal.actions]
-left = "exec fliegenctl terminal"
+[widget.active_window]
+display = "icon_and_text"
+icon_size = 16
+max_length = 170
+title_scroll = "on_hover"
+show_empty_label = true
+empty_label = "Desktop"
 
 [dock]
 enabled = true
 auto_hide = true
-reserve_space = false
+smart_auto_hide = true
+show_running = true
+show_dots = true
+show_instance_count = true
+magnification = false
+background_opacity = 0.88
+shadow = true
+reserve_space = true
 icon_size = 40
 margin_edge = 8
-radius = 22
+radius_top_left = 22
+radius_top_right = 22
+radius_bottom_left = 22
+radius_bottom_right = 22
 launcher_position = "start"
-pinned = ["kitty", "org.gnome.Nautilus","firefox"]
+pinned = ["org.gnome.Nautilus","kitty","firefox"]
 
 [widget.network]
 show_label = false

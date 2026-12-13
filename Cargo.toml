@@ -12,4 +12,5 @@ winit = { version = "0.30", default-features = false, features = ["wayland", "x1
 wayland-egl = "0.32"
 wayland-client = "0.31"
 wayland-backend = { version = "0.3", features = ["client_system"] }
-wayland-protocols = { version = "0.32", features = ["unstable", "client"] }
+wayland-protocols = { version = "0.32", features = ["unstable", "client", "staging", "server"] }
+wayland-protocols-wlr = {version="0.3",features=["server"]}

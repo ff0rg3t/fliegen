@@ -15,6 +15,7 @@ mod layers;
 mod layout;
 mod native;
 mod navigation;
+mod panels;
 mod x11;
 use camera::{Camera, P};
 use smithay::{
@@ -75,6 +76,7 @@ struct View {
     pos: P,
 }
 struct App {
+    panels: panels::Panels,
     native: Option<native::Backend>,
     nav: navigation::Navigation,
     layer_focused: bool,
@@ -111,6 +113,7 @@ struct App {
 }
 impl App {
     fn focus(&mut self, index: usize) {
+        self.panels.changed = true;
         if self
             .nav
             .fullscreen()
@@ -395,6 +398,12 @@ impl App {
     }
 }
 impl XdgShellHandler for App {
+    fn title_changed(&mut self, _: ToplevelSurface) {
+        self.panels.changed = true;
+    }
+    fn app_id_changed(&mut self, _: ToplevelSurface) {
+        self.panels.changed = true;
+    }
     fn xdg_shell_state(&mut self) -> &mut XdgShellState {
         &mut self.xdg_shell_state
     }
@@ -469,7 +478,15 @@ impl XdgShellHandler for App {
 impl BufferHandler for App {
     fn buffer_destroyed(&mut self, _: &wl_buffer::WlBuffer) {}
 }
-impl OutputHandler for App {}
+impl OutputHandler for App {
+    fn output_bound(
+        &mut self,
+        _: Output,
+        o: smithay::reexports::wayland_server::protocol::wl_output::WlOutput,
+    ) {
+        self.panels.bound(o);
+    }
+}
 delegate_output!(App);
 impl SelectionHandler for App {
     type SelectionUserData = ();
@@ -610,6 +627,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = outputs[0].clone();
     let size = output.current_mode().unwrap().size;
     let mut app = App {
+        panels: panels::Panels::install(&dh),
         native,
         nav: navigation::Navigation::default(),
         layer_focused: false,
@@ -745,6 +763,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.popups.cleanup();
         app.sync_layer_focus();
         for (vs, _) in app.nav.hidden.values_mut() {
+            app.panels.changed |= vs.iter().any(|v| !v.win.alive());
             vs.retain(|v| v.win.alive());
         }
         let count = app.views.len();
@@ -773,6 +792,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             app.size = heads[0].size();
             app.arrange();
         }
+        app.panels
+            .update(&app.views, &app.nav, &app.outputs, &app.dh);
         let size = app.size;
         app.dh.flush_clients()?;
         if !app.dirty || size.w <= 0 || size.h <= 0 {

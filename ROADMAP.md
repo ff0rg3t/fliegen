@@ -7,6 +7,7 @@
 - [x] Scrolling columns, stacked groups and floating windows
 - [x] Niri-style keyboard navigation, workspace cameras, column sizing and fullscreen
 - [x] Native Noctalia 5 integration with launcher, dock and wallpaper profile
+- [x] Interactive workspace list and task switching via ext-workspace-v1 and wlr foreign toplevel management
 - [x] EGL damage tracking per host window, visibility culling, rounded textures, shadows and inactive-window blur
 - [x] KDL v2 live reload, custom Alt bindings, IPC, fliegenctl, Waybar example and optional XWayland
 - [x] Nested integration tests, CI workflow and Arch packaging

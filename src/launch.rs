@@ -120,6 +120,12 @@ impl Session {
         let config = runtime.join("config/noctalia");
         fs::create_dir_all(&config)?;
         let mut profile = String::from(include_str!("../examples/noctalia.toml"));
+        if let Some(path) = env::var_os("FLIEGEN_IRIS")
+            && let Ok(text) = fs::read_to_string(path)
+            && let Ok(iris) = serde_json::from_str::<serde_json::Value>(&text)
+        {
+            apply_iris(&mut profile, &iris);
+        }
         if let Ok(path) = env::var("FLIEGEN_WALLPAPER")
             && std::path::Path::new(&path).is_file()
         {
@@ -143,5 +149,77 @@ impl Session {
                 .spawn()?,
         );
         Ok(())
+    }
+}
+
+// Import only visual preferences. Never evaluate launch commands from another desktop.
+fn apply_iris(profile: &mut String, iris: &serde_json::Value) {
+    let mut section = "";
+    let mut output = String::new();
+    for line in profile.lines() {
+        if line.starts_with('[') {
+            section = line;
+        }
+        let key = line
+            .split_once(" = ")
+            .map(|(key, _)| key)
+            .unwrap_or_default();
+        let value = match (section, key) {
+            ("[shell]", "font_family") => iris
+                .pointer("/appearance/typography/mainFont")
+                .and_then(|v| v.as_str())
+                .filter(|v| !v.is_empty())
+                .map(|v| serde_json::json!(v)),
+            ("[dock]", "pinned") => {
+                iris.pointer("/apps/pinned")
+                    .and_then(|v| v.as_array())
+                    .map(|ids| {
+                        serde_json::json!(
+                            ids.iter()
+                                .filter_map(|v| v.as_str())
+                                .filter(|s| !s.is_empty()
+                                    && s.bytes()
+                                        .all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b)))
+                                .take(32)
+                                .collect::<Vec<_>>()
+                        )
+                    })
+            }
+            ("[dock]", "icon_size") => iris
+                .pointer("/iris/dock/iconSize")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.clamp(16, 80).into()),
+            ("[bar.main]", "thickness") => iris
+                .pointer("/iris/bar/height")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.clamp(24, 72).into()),
+            ("[bar.main]", "margin_ends" | "margin_edge") => iris
+                .pointer("/iris/bar/margin")
+                .and_then(|v| v.as_u64())
+                .map(|n| n.min(40).into()),
+            _ => None,
+        };
+        if let Some(value) = value {
+            output.push_str(&format!("{key} = {value}"));
+        } else {
+            output.push_str(line);
+        }
+        output.push('\n');
+    }
+    *profile = output;
+}
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn imports_visual_settings_without_commands() {
+        let mut profile = include_str!("../examples/noctalia.toml").to_string();
+        super::apply_iris(
+            &mut profile,
+            &serde_json::json!({"apps":{"pinned":["kitty","bad command","org.gnome.Nautilus"]},"iris":{"bar":{"height":42,"margin":10}}}),
+        );
+        assert!(profile.contains("thickness = 42"));
+        assert!(profile.contains("margin_ends = 10"));
+        assert!(profile.contains(r#"pinned = ["kitty","org.gnome.Nautilus"]"#));
+        assert!(!profile.contains("bad command"));
     }
 }

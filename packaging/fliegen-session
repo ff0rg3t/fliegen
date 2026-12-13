@@ -1,6 +1,7 @@
 #!/bin/sh
 # Start from a display manager or a fresh local text login, never from a desktop.
 set -eu
+export FLIEGEN_IRIS="${FLIEGEN_IRIS:-${XDG_CONFIG_HOME:-$HOME/.config}/inir/config.json}"
 if [ -n "${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}${DISPLAY:-}" ]; then
     echo 'fliegen-session requires a new login. For a nested window run fliegen --noctalia.' >&2
     exit 1

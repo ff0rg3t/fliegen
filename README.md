@@ -129,4 +129,8 @@ With Fuzzel 1.15+, xdotool and the nested test dependencies, run `xvfb-run -a ba
 
 Install native Noctalia 5 and run `FLIEGEN_WALLPAPER="$HOME/Pictures/Wallpapers/waves.png" fliegen --noctalia`. The shell runs on the nested socket, using [a dedicated profile](examples/noctalia.toml) with a 38 px bar, auto-hiding dock, monochrome palette and application grid. The compositor reads KDL. Noctalia uses its own TOML format. The profile lives under XDG_RUNTIME_DIR, separately from your login session. Each launch regenerates the base profile. The launcher shortcut and `fliegenctl launcher` use the Noctalia panel while it runs.
 
+The bar uses `ext-workspace-v1` for the nine workspaces and `wlr-foreign-toplevel-management` for the focused window and dock. Click a workspace number to activate it. Switch back to a running application with its dock icon. Like other desktop task-list protocols, these interfaces expose window titles and controls to clients on the same display.
+
+When available, `fliegen-session` reads the pinned desktop IDs, main font, dock icon size, bar height and margins from the local iNiR config. To use the same preferences in a nested window, set `FLIEGEN_IRIS="$HOME/.config/inir/config.json"` before launch. Set it to `/dev/null` to skip this import. No iNiR services are required and fliegen never writes to the source file.
+
 The default gap is 25 px, corner radius is 16 px and inactive opacity is 0.9. The minimap appears in overview. Columns default to half the available width after gaps. Set `minimum-column-width` in pixels to enforce a lower bound. For a private integration test use `dbus-run-session -- xvfb-run -a bash tests/launcher.sh --noctalia`.

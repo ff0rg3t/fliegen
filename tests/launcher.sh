@@ -30,7 +30,18 @@ host=$(xdotool search --name '^fliegen' | head -1)
 if [[ "${1:-}" == --noctalia ]]; then sleep 3; fi
 xdotool windowfocus "$host"
 sleep .2
-if [[ "${1:-}" == --noctalia ]]; then xdotool key super+space; else xdotool key alt+space; fi
+if [[ "${1:-}" == --noctalia ]]; then
+    # Click workspace 2 on the actual Noctalia bar, then return using the keyboard.
+    xdotool mousemove --window "$host" 93 27 click 1
+    sleep .4
+    fliegenctl status | grep -q '"workspace":2'
+    xdotool key super+1
+    sleep .4
+    fliegenctl status | grep -q '"workspace":1'
+    xdotool key super+space
+else
+    xdotool key alt+space
+fi
 sleep 1
 xdotool type --delay 25 fliegenprobe
 xdotool key Return

@@ -110,7 +110,7 @@ impl Effects {
                 self.shadow.clone(),
                 Rectangle::default(),
                 None,
-                0.52,
+                0.4667,
                 vec![],
                 Kind::Unspecified,
             )
