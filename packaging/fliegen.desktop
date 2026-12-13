@@ -1,0 +1,6 @@
+[Desktop Entry]
+Name=fliegen
+Comment=Wayland desktop with an infinite canvas and scrolling columns
+Exec=fliegen-session
+TryExec=fliegen-session
+Type=Application

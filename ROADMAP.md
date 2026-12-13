@@ -22,6 +22,7 @@
 
 ## Standalone sessions
 
-- [ ] Build a native DRM/KMS and libinput backend with session ownership, VT switching and safe device loss handling.
+- [x] Add an experimental DRM/KMS backend with GBM, libinput, libseat and a display manager entry.
+- [ ] Validate VT recovery on physical GPUs and support GPU removal while running.
 - [ ] Add explicit synchronization, presentation feedback and direct scan-out where eligible.
-- [ ] Validate lock-screen isolation and session recovery before shipping a display-manager entry.
+- [ ] Validate lock-screen isolation and session recovery before recommending daily use.

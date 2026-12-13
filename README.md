@@ -1,12 +1,12 @@
 # fliegen
 
-A nested Wayland compositor written in Rust with Smithay. Place windows on a two-dimensional canvas, scroll through tiled columns or detach a window and drag it anywhere. Each host window shows an adjacent region of the same canvas.
+A Wayland compositor written in Rust with Smithay. Place windows on a two-dimensional canvas, scroll through tiled columns or detach a window and drag it anywhere. Each host window shows an adjacent region of the same canvas.
 
-**Status** · Experimental. Run inside a Wayland or X11 desktop. Direct DRM/KMS login sessions are still on the [roadmap](ROADMAP.md).
+**Status** · Experimental. Run nested for development or use an experimental native DRM/KMS session. Keep a working desktop available. See the [roadmap](ROADMAP.md).
 
 ## Run
 
-Use Rust 1.95 or later, pkg-config, libxkbcommon, Wayland development files and an EGL driver with OpenGL ES 3. On Arch, install the build dependencies with `sudo pacman -S --needed base-devel rust wayland libxkbcommon libglvnd`. An existing rustup toolchain also works.
+Use Rust 1.95 or later, pkg-config, libxkbcommon, Wayland development files and an EGL driver with OpenGL ES 3. On Arch, install the build dependencies with `sudo pacman -S --needed base-devel rust wayland libxkbcommon libxkbcommon-x11 libglvnd libdrm mesa seatd libinput systemd-libs`. An existing rustup toolchain also works.
 
 ```sh
 cargo build --release --locked
@@ -20,6 +20,14 @@ The optional command and its arguments run with the new display environment. The
 - `FLIEGEN_XWAYLAND=1 fliegen xterm` starts a rootless XWayland server. Install Xwayland and xterm first.
 - `fliegen waybar -c examples/waybar.jsonc -s examples/waybar.css` runs the example panel. It uses jq and fliegenctl from PATH. Click the module for overview or scroll to change focus.
 - To build the Arch package from this checkout, run `cd packaging/arch` and then `FLIEGEN_REPO="file://$(git rev-parse --show-toplevel)" makepkg -s`. The package uses committed files. Omitting FLIEGEN_REPO builds upstream HEAD.
+
+## Native session
+
+The Arch package installs `fliegen-session` and `/usr/share/wayland-sessions/fliegen.desktop`. Install Noctalia 5 and Kitty for the full desktop. Select **fliegen** in your display manager at the next login. Alternatively run `fliegen-session` as your regular user from a fresh local text login with an active logind or seatd seat. Noctalia starts automatically when present. Without it, the script launches Kitty if installed. Xwayland starts when installed unless `FLIEGEN_XWAYLAND=0`.
+
+For an unpackaged build, add the release directory to PATH as above and run `packaging/fliegen-session`. The lower-level command is `fliegen --drm --noctalia` or `fliegen --drm kitty`. Never remove the display variables to bypass the nested session guard. Super + Shift + E exits the session and disconnects its clients. Save work first. Ctrl + Alt + F1 through F12 request a VT switch.
+
+The backend uses libseat, libinput, GBM and EGL. It selects a single primary GPU, uses the fastest advertised refresh at the preferred resolution, and places connected monitors left to right at startup. A page flip paces each output. There is no display hotplug or session locker yet. Test from a local console before relying on the session. Virtual hardware testing uses QEMU/KVM, a virtio-gpu-gl display, seatd and an EGL Wayland client. Xvfb tests the separate nested backend.
 
 ## Navigation
 

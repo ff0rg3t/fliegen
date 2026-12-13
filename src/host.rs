@@ -153,8 +153,6 @@ impl Head {
         let effects = &mut self.effects;
         let tracker = &mut self.tracker;
         let output = &self.output;
-        let mut cam = app.cam;
-        cam.pos += output.current_location().to_f64().downscale(cam.zoom);
         // EGL_BUFFER_AGE is defined only for the current draw surface.
         // All heads share this context and are bound sequentially on this thread.
         unsafe {
@@ -168,68 +166,7 @@ impl Head {
             0
         };
         let mut fb = renderer.bind(&mut self.surface)?;
-        let mut elements = Vec::new();
-        app.render_layers(output, true, renderer, start.elapsed(), &mut elements);
-        if output == &app.output && app.overview.is_some() {
-            effects.minimap(app, &mut elements);
-        }
-        for v in app.views.iter().rev() {
-            if app.nav.fullscreen().is_some_and(|id| id != v.id) {
-                v.win.output_leave(output);
-                continue;
-            }
-            let bounds = v.win.bbox_with_popups();
-            let p = cam.screen(v.pos + bounds.loc.to_f64());
-            let z = cam.zoom;
-            if p.x >= size.w as f64
-                || p.y >= size.h as f64
-                || p.x + bounds.size.w as f64 * z <= 0.
-                || p.y + bounds.size.h as f64 * z <= 0.
-            {
-                v.win.output_leave(output);
-                continue;
-            }
-            v.win.output_enter(output, bounds);
-            let loc = cam.screen(v.pos).to_physical_precise_round(1.);
-            let active = app.views.last().is_some_and(|last| last.id == v.id);
-            for e in v
-                .win
-                .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
-                    renderer,
-                    loc,
-                    1.0.into(),
-                    app.config.opacity
-                        * if active {
-                            1.
-                        } else {
-                            app.config.inactive_opacity
-                        },
-                )
-            {
-                let blur = if active { 0. } else { app.config.blur };
-                elements.push(
-                    effects::Styled {
-                        inner: RescaleRenderElement::from_element(e, loc, z),
-                        shader: effects.shader.clone(),
-                        effect: (
-                            if app.nav.fullscreen().is_some() {
-                                0.
-                            } else {
-                                app.config.radius * z as f32
-                            },
-                            blur,
-                        ),
-                    }
-                    .into(),
-                );
-            }
-            if app.config.shadows && app.nav.fullscreen().is_none() {
-                effects.shade(v, cam, &mut elements);
-            }
-            v.win
-                .send_frame(output, start.elapsed(), None, |_, _| Some(output.clone()));
-        }
-        app.render_layers(output, false, renderer, start.elapsed(), &mut elements);
+        let elements = scene(app, output, size, renderer, effects, start, Vec::new());
         let result = tracker.render_output(
             renderer,
             &mut fb,
@@ -259,4 +196,80 @@ impl Head {
         }
         Ok(())
     }
+}
+
+pub fn scene(
+    app: &App,
+    output: &Output,
+    size: Size<i32, Physical>,
+    renderer: &mut GlesRenderer,
+    effects: &mut effects::Effects,
+    start: Instant,
+    mut elements: Vec<effects::Scene>,
+) -> Vec<effects::Scene> {
+    let mut cam = app.cam;
+    cam.pos += output.current_location().to_f64().downscale(cam.zoom);
+    app.render_layers(output, true, renderer, start.elapsed(), &mut elements);
+    if output == &app.output && app.overview.is_some() {
+        effects.minimap(app, &mut elements);
+    }
+    for v in app.views.iter().rev() {
+        if app.nav.fullscreen().is_some_and(|id| id != v.id) {
+            v.win.output_leave(output);
+            continue;
+        }
+        let bounds = v.win.bbox_with_popups();
+        let p = cam.screen(v.pos + bounds.loc.to_f64());
+        let z = cam.zoom;
+        if p.x >= size.w as f64
+            || p.y >= size.h as f64
+            || p.x + bounds.size.w as f64 * z <= 0.
+            || p.y + bounds.size.h as f64 * z <= 0.
+        {
+            v.win.output_leave(output);
+            continue;
+        }
+        v.win.output_enter(output, bounds);
+        let loc = cam.screen(v.pos).to_physical_precise_round(1.);
+        let active = app.views.last().is_some_and(|last| last.id == v.id);
+        for e in v
+            .win
+            .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
+                renderer,
+                loc,
+                1.0.into(),
+                app.config.opacity
+                    * if active {
+                        1.
+                    } else {
+                        app.config.inactive_opacity
+                    },
+            )
+        {
+            let blur = if active { 0. } else { app.config.blur };
+            elements.push(
+                effects::Styled {
+                    inner: RescaleRenderElement::from_element(e, loc, z),
+                    shader: effects.shader.clone(),
+                    effect: (
+                        if app.nav.fullscreen().is_some() {
+                            0.
+                        } else {
+                            app.config.radius * z as f32
+                        },
+                        blur,
+                    ),
+                }
+                .into(),
+            );
+        }
+        if app.config.shadows && app.nav.fullscreen().is_none() {
+            effects.shade(v, cam, &mut elements);
+        }
+        v.win
+            .send_frame(output, start.elapsed(), None, |_, _| Some(output.clone()));
+    }
+    app.render_layers(output, false, renderer, start.elapsed(), &mut elements);
+
+    elements
 }

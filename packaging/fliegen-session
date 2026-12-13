@@ -1,0 +1,27 @@
+#!/bin/sh
+# Start from a display manager or a fresh local text login, never from a desktop.
+set -eu
+if [ -n "${WAYLAND_DISPLAY:-}${WAYLAND_SOCKET:-}${DISPLAY:-}" ]; then
+    echo 'fliegen-session requires a new login. For a nested window run fliegen --noctalia.' >&2
+    exit 1
+fi
+: "${XDG_RUNTIME_DIR:?Log in on a local TTY or use a display manager}"
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=fliegen XDG_SESSION_DESKTOP=fliegen
+export QT_QPA_PLATFORM=wayland ELECTRON_OZONE_PLATFORM_HINT=auto
+if [ -z "${FLIEGEN_WALLPAPER:-}" ] && [ -f "$HOME/Pictures/Wallpapers/waves.png" ]; then
+    export FLIEGEN_WALLPAPER="$HOME/Pictures/Wallpapers/waves.png"
+fi
+if command -v Xwayland >/dev/null 2>&1 && [ "${FLIEGEN_XWAYLAND:-1}" != 0 ]; then
+    export FLIEGEN_XWAYLAND=1
+else
+    unset FLIEGEN_XWAYLAND
+fi
+if command -v "${FLIEGEN_NOCTALIA:-noctalia}" >/dev/null 2>&1; then
+    set -- --noctalia "$@"
+elif [ "$#" -eq 0 ] && command -v kitty >/dev/null 2>&1; then
+    set -- kitty
+fi
+if [ -z "${DBUS_SESSION_BUS_ADDRESS:-}" ] && command -v dbus-run-session >/dev/null 2>&1; then
+    exec dbus-run-session -- fliegen --drm "$@"
+fi
+exec fliegen --drm "$@"

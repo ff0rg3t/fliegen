@@ -13,6 +13,7 @@ mod effects;
 mod launch;
 mod layers;
 mod layout;
+mod native;
 mod navigation;
 mod x11;
 use camera::{Camera, P};
@@ -74,6 +75,7 @@ struct View {
     pos: P,
 }
 struct App {
+    native: Option<native::Backend>,
     nav: navigation::Navigation,
     layer_focused: bool,
     session: launch::Session,
@@ -163,11 +165,166 @@ impl App {
         );
         ptr.frame(self);
     }
-    fn input(&mut self, event: WindowEvent, offset: P, time: u32) {
+    fn key(
+        &mut self,
+        code: u32,
+        physical: winit::keyboard::PhysicalKey,
+        state: ElementState,
+        time: u32,
+    ) {
+        let kb = self.seat.get_keyboard().unwrap();
+        let cmd = kb.input::<String, _>(
+            self,
+            (code + 8).into(),
+            state.into(),
+            SERIAL.next_serial(),
+            time,
+            |app, m, key| {
+                if state == ElementState::Released {
+                    if app.nav.intercepted.remove(&code) {
+                        return FilterResult::Intercept(String::new());
+                    }
+                } else if let Some(cmd) = shortcuts::binding(physical, m).or_else(|| {
+                    if m.alt && !m.logo && !m.ctrl {
+                        app.config.binds.get(&key.modified_sym()).cloned()
+                    } else {
+                        None
+                    }
+                }) {
+                    app.nav.intercepted.insert(code);
+                    return FilterResult::Intercept(cmd);
+                }
+                FilterResult::Forward
+            },
+        );
+        if let Some(cmd) = cmd
+            && !cmd.is_empty()
+        {
+            self.action(&cmd);
+        }
+    }
+    fn move_cursor(&mut self, time: u32) {
+        if let Some((button, last, when)) = self.drag {
+            let delta = (self.cursor - last).downscale(self.cam.zoom);
+            if button == 0x110 {
+                if let Some(v) = self.views.last_mut() {
+                    v.pos += delta;
+                }
+            } else {
+                self.cam.pos -= delta;
+                self.cam.velocity = delta.downscale(-when.elapsed().as_secs_f64().max(0.005));
+            }
+            self.drag = Some((button, self.cursor, Instant::now()));
+            self.dirty = true;
+        } else {
+            self.motion(time);
+        }
+    }
+    fn button(&mut self, button: u32, state: ElementState, time: u32) {
         let kb = self.seat.get_keyboard().unwrap();
         let ptr = self.seat.get_pointer().unwrap();
         let alt = kb.modifier_state().alt;
         let logo = kb.modifier_state().logo;
+        if state == ElementState::Pressed {
+            let hit = (self.layer_hit().is_none() && self.exclusive_layer().is_none())
+                .then(|| self.hit())
+                .flatten();
+            if let Some((i, _)) = hit {
+                self.focus(i);
+                if button == 0x110
+                    && !alt
+                    && !logo
+                    && let Some(old) = self.overview.take()
+                {
+                    self.cam = old;
+                    self.reveal(false);
+                    self.skip_release = Some(button);
+                    return;
+                }
+            }
+            if self.layer_hit().is_none()
+                && self.nav.fullscreen().is_none()
+                && self.exclusive_layer().is_none()
+                && (button == 0x112 || ((alt || logo) && button == 0x110 && self.hit().is_some()))
+            {
+                self.stop();
+                if button == 0x110 {
+                    self.overview = None;
+                    self.action("float");
+                }
+                self.drag = Some((button, self.cursor, Instant::now()));
+                self.cam.velocity = P::default();
+                return;
+            }
+        } else if self.skip_release == Some(button) {
+            self.skip_release = None;
+            return;
+        } else if let Some((b, _, when)) = self.drag
+            && b == button
+        {
+            self.drag = None;
+            if when.elapsed() > Duration::from_millis(60) {
+                self.cam.velocity = P::default()
+            }
+            self.motion(time);
+            return;
+        }
+        ptr.button(
+            self,
+            &ButtonEvent {
+                button,
+                state: state.into(),
+                serial: SERIAL.next_serial(),
+                time,
+            },
+        );
+        ptr.frame(self);
+    }
+    fn scroll(&mut self, x: f64, y: f64, source: AxisSource, time: u32) {
+        let kb = self.seat.get_keyboard().unwrap();
+        let ptr = self.seat.get_pointer().unwrap();
+        let alt = kb.modifier_state().alt;
+        let logo = kb.modifier_state().logo;
+        if logo && source == AxisSource::Wheel {
+            self.action(if x.abs() > y.abs() {
+                if x > 0. { "right" } else { "left" }
+            } else if kb.modifier_state().ctrl {
+                if y > 0. {
+                    "move-workspace-next"
+                } else {
+                    "move-workspace-prev"
+                }
+            } else if y > 0. {
+                "workspace-next"
+            } else {
+                "workspace-prev"
+            });
+        } else if self.nav.fullscreen().is_none() && kb.modifier_state().ctrl {
+            self.destination = None;
+            self.cam.magnify((-y * 0.012).exp(), self.cursor);
+            self.dirty = true;
+        } else if self.nav.fullscreen().is_none()
+            && (alt || (self.layer_hit().is_none() && self.hit().is_none()))
+        {
+            self.stop();
+            self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
+            self.dirty = true;
+        } else {
+            let mut f = AxisFrame::new(time).source(source);
+            for (a, value) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
+                if value != 0. {
+                    f = f.value(a, value);
+                    if source == AxisSource::Wheel {
+                        f = f.v120(a, (value * 8.) as i32);
+                    }
+                }
+            }
+            ptr.axis(self, f);
+            ptr.frame(self);
+        }
+    }
+    fn input(&mut self, event: WindowEvent, offset: P, time: u32) {
+        let kb = self.seat.get_keyboard().unwrap();
         match event {
             WindowEvent::CloseRequested => self.quit = true,
             WindowEvent::Focused(false) => {
@@ -207,56 +364,11 @@ impl App {
                 let Some(code) = event.physical_key.to_scancode() else {
                     return;
                 };
-                let cmd = kb.input::<String, _>(
-                    self,
-                    (code + 8).into(),
-                    event.state.into(),
-                    SERIAL.next_serial(),
-                    time,
-                    |app, m, key| {
-                        if event.state == ElementState::Released {
-                            if app.nav.intercepted.remove(&code) {
-                                return FilterResult::Intercept(String::new());
-                            }
-                        } else if let Some(cmd) =
-                            shortcuts::binding(event.physical_key, m).or_else(|| {
-                                if m.alt && !m.logo && !m.ctrl {
-                                    app.config.binds.get(&key.modified_sym()).cloned()
-                                } else {
-                                    None
-                                }
-                            })
-                        {
-                            app.nav.intercepted.insert(code);
-                            return FilterResult::Intercept(cmd);
-                        }
-                        FilterResult::Forward
-                    },
-                );
-                if let Some(cmd) = cmd
-                    && !cmd.is_empty()
-                {
-                    self.action(&cmd);
-                }
+                self.key(code, event.physical_key, event.state, time);
             }
             WindowEvent::CursorMoved { position, .. } => {
                 self.cursor = offset + P::from((position.x, position.y));
-                if let Some((button, last, when)) = self.drag {
-                    let delta = (self.cursor - last).downscale(self.cam.zoom);
-                    if button == 0x110 {
-                        if let Some(v) = self.views.last_mut() {
-                            v.pos += delta;
-                        }
-                    } else {
-                        self.cam.pos -= delta;
-                        self.cam.velocity =
-                            delta.downscale(-when.elapsed().as_secs_f64().max(0.005));
-                    }
-                    self.drag = Some((button, self.cursor, Instant::now()));
-                    self.dirty = true;
-                } else {
-                    self.motion(time);
-                }
+                self.move_cursor(time);
             }
             WindowEvent::MouseInput { button, state, .. } => {
                 let button = match button {
@@ -267,61 +379,7 @@ impl App {
                     MouseButton::Forward => 0x115,
                     MouseButton::Other(b) => b as u32,
                 };
-                if state == ElementState::Pressed {
-                    let hit = (self.layer_hit().is_none() && self.exclusive_layer().is_none())
-                        .then(|| self.hit())
-                        .flatten();
-                    if let Some((i, _)) = hit {
-                        self.focus(i);
-                        if button == 0x110
-                            && !alt
-                            && !logo
-                            && let Some(old) = self.overview.take()
-                        {
-                            self.cam = old;
-                            self.reveal(false);
-                            self.skip_release = Some(button);
-                            return;
-                        }
-                    }
-                    if self.layer_hit().is_none()
-                        && self.nav.fullscreen().is_none()
-                        && self.exclusive_layer().is_none()
-                        && (button == 0x112
-                            || ((alt || logo) && button == 0x110 && self.hit().is_some()))
-                    {
-                        self.stop();
-                        if button == 0x110 {
-                            self.overview = None;
-                            self.action("float");
-                        }
-                        self.drag = Some((button, self.cursor, Instant::now()));
-                        self.cam.velocity = P::default();
-                        return;
-                    }
-                } else if self.skip_release == Some(button) {
-                    self.skip_release = None;
-                    return;
-                } else if let Some((b, _, when)) = self.drag
-                    && b == button
-                {
-                    self.drag = None;
-                    if when.elapsed() > Duration::from_millis(60) {
-                        self.cam.velocity = P::default()
-                    }
-                    self.motion(time);
-                    return;
-                }
-                ptr.button(
-                    self,
-                    &ButtonEvent {
-                        button,
-                        state: state.into(),
-                        serial: SERIAL.next_serial(),
-                        time,
-                    },
-                );
-                ptr.frame(self);
+                self.button(button, state, time);
             }
             WindowEvent::MouseWheel { delta, .. } => {
                 let (x, y, source) = match delta {
@@ -330,43 +388,7 @@ impl App {
                     }
                     MouseScrollDelta::PixelDelta(p) => (-p.x, -p.y, AxisSource::Finger),
                 };
-                if logo && source == AxisSource::Wheel {
-                    self.action(if x.abs() > y.abs() {
-                        if x > 0. { "right" } else { "left" }
-                    } else if kb.modifier_state().ctrl {
-                        if y > 0. {
-                            "move-workspace-next"
-                        } else {
-                            "move-workspace-prev"
-                        }
-                    } else if y > 0. {
-                        "workspace-next"
-                    } else {
-                        "workspace-prev"
-                    });
-                } else if self.nav.fullscreen().is_none() && kb.modifier_state().ctrl {
-                    self.destination = None;
-                    self.cam.magnify((-y * 0.012).exp(), self.cursor);
-                    self.dirty = true;
-                } else if self.nav.fullscreen().is_none()
-                    && (alt || (self.layer_hit().is_none() && self.hit().is_none()))
-                {
-                    self.stop();
-                    self.cam.pos += P::from((x, y)).downscale(self.cam.zoom);
-                    self.dirty = true;
-                } else {
-                    let mut f = AxisFrame::new(time).source(source);
-                    for (a, value) in [(Axis::Horizontal, x), (Axis::Vertical, y)] {
-                        if value != 0. {
-                            f = f.value(a, value);
-                            if source == AxisSource::Wheel {
-                                f = f.v120(a, (value * 8.) as i32);
-                            }
-                        }
-                    }
-                    ptr.axis(self, f);
-                    ptr.frame(self);
-                }
+                self.scroll(x, y, source, time);
             }
             _ => {}
         }
@@ -543,7 +565,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut events = EventLoop::<App>::try_new()?;
     let handle = events.handle();
     let mut seat_state = SeatState::new();
-    let mut seat = seat_state.new_wl_seat(&dh, "fliegen");
+    let mut seat = seat_state.new_wl_seat(&dh, "seat0");
     seat.add_keyboard(
         smithay::input::keyboard::XkbConfig {
             layout: "us,ru",
@@ -554,34 +576,48 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         50,
     )?;
     seat.add_pointer();
-    let mut host = winit::event_loop::EventLoop::new()?;
+    let mut args = std::env::args_os().skip(1).peekable();
+    let direct = args.next_if(|s| s == "--drm").is_some();
+    let mut host = if direct {
+        None
+    } else {
+        Some(winit::event_loop::EventLoop::new()?)
+    };
     smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<App>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
-    let (renderer, mut heads) = host::open(&host, &dh)?;
-    let mut routing = if std::env::args_os()
-        .nth(1)
-        .is_some_and(|a| a == "--noctalia")
+    let start = Instant::now();
+    let (renderer, mut heads, native, outputs) = if let Some(host) = host.as_ref() {
+        let (renderer, mut heads) = host::open(host, &dh)?;
+        let mut x = 0;
+        for head in &mut heads {
+            head.update(x);
+            x += head.size().w;
+        }
+        let outputs = heads.iter().map(|h| h.output.clone()).collect::<Vec<_>>();
+        (renderer, heads, None, outputs)
+    } else {
+        let (renderer, native, outputs) = native::open(&handle, &dh, start)?;
+        (renderer, vec![], Some(native), outputs)
+    };
+    let mut routing = if !direct
+        && args.peek().is_some_and(|s| s == "--noctalia")
         && std::env::var_os("FLIEGEN_HOST_SHORTCUTS").is_none()
     {
         shortcuts::Routing::new(&heads)
     } else {
         None
     };
-    let output = heads[0].output.clone();
-    let mut x = 0;
-    for head in &mut heads {
-        head.update(x);
-        x += head.size().w;
-    }
-    let size = heads[0].size();
+    let output = outputs[0].clone();
+    let size = output.current_mode().unwrap().size;
     let mut app = App {
+        native,
         nav: navigation::Navigation::default(),
         layer_focused: false,
         session: launch::Session::default(),
         skip_release: None,
         dma: buffers::setup(&dh, &renderer),
         renderer: std::cell::RefCell::new(renderer),
-        outputs: heads.iter().map(|h| h.output.clone()).collect(),
+        outputs,
         wm: None,
         xshell: smithay::wayland::xwayland_shell::XWaylandShellState::new::<App>(&dh),
         output: output.clone(),
@@ -609,6 +645,9 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         quit: false,
     };
 
+    if direct {
+        app.cursor = (size.w as f64 / 2., size.h as f64 / 2.).into();
+    }
     app.nav.workspace = 1;
     let mut background = app.config.background;
 
@@ -625,7 +664,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     app.session.socket = socket.socket_name().to_owned();
     app.session.xdisplay = xdisplay;
-    let mut args = std::env::args_os().skip(1).peekable();
+
     if args.peek().is_some_and(|s| s == "--noctalia") {
         args.next();
         app.session.start_noctalia()?;
@@ -649,34 +688,37 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             Ok(PostAction::Continue)
         },
     )?;
-    // Wake calloop on host input. Drain the actual winit queue on this same thread.
-    handle.insert_source(
-        Generic::new(
-            host.as_fd().try_clone_to_owned()?,
-            Interest::READ,
-            PollMode::Level,
-        ),
-        |_, _, _| Ok(PostAction::Continue),
-    )?;
-    let start = Instant::now();
+    if let Some(host) = host.as_ref() {
+        // Wake calloop on host input. Drain the actual winit queue on this same thread.
+        handle.insert_source(
+            Generic::new(
+                host.as_fd().try_clone_to_owned()?,
+                Interest::READ,
+                PollMode::Level,
+            ),
+            |_, _, _| Ok(PostAction::Continue),
+        )?;
+    }
     let mut last = start;
     let mut moving = false;
     while !app.quit {
         if let Some(r) = routing.as_mut() {
             r.pump();
         }
-        #[allow(deprecated)]
-        host.pump_events(Some(Duration::ZERO), |ev, _| {
-            if let winit::event::Event::WindowEvent { window_id, event } = ev
-                && let Some(h) = heads.iter().find(|h| h.window.id() == window_id)
-            {
-                app.input(
-                    event,
-                    h.output.current_location().to_f64(),
-                    start.elapsed().as_millis() as u32,
-                );
-            }
-        });
+        if let Some(host) = host.as_mut() {
+            #[allow(deprecated)]
+            host.pump_events(Some(Duration::ZERO), |ev, _| {
+                if let winit::event::Event::WindowEvent { window_id, event } = ev
+                    && let Some(h) = heads.iter().find(|h| h.window.id() == window_id)
+                {
+                    app.input(
+                        event,
+                        h.output.current_location().to_f64(),
+                        start.elapsed().as_millis() as u32,
+                    );
+                }
+            });
+        }
         if app.quit {
             break;
         }
@@ -748,6 +790,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let reset = background != app.config.background || prev_style != Some(style);
         prev_style = Some(style);
         background = app.config.background;
+        if let Some(mut backend) = app.native.take() {
+            backend.draw(&app, start, reset)?;
+            app.native = Some(backend);
+        }
         for head in &mut heads {
             head.draw(&mut app.renderer.borrow_mut(), &app, start, reset)?;
         }

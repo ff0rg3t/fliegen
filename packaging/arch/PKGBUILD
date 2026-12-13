@@ -1,11 +1,11 @@
 pkgname=fliegen-git
 pkgver=0.1.0.r0
 pkgrel=1
-pkgdesc='Nested Wayland compositor with a zoomable canvas and scrollable columns'
+pkgdesc='Wayland compositor with a zoomable canvas and scrollable columns'
 arch=(x86_64 aarch64)
 url='https://github.com/ff0rg3t/fliegen'
 license=(GPL-3.0-only MIT)
-depends=(gcc-libs glibc wayland libxkbcommon libxkbcommon-x11 libglvnd libx11 libxcursor libxrandr libxi libxinerama)
+depends=(mesa libdrm seatd libinput systemd-libs xkeyboard-config gcc-libs glibc wayland libxkbcommon libxkbcommon-x11 libglvnd libx11 libxcursor libxrandr libxi libxinerama)
 makedepends=(cargo git pkgconf)
 optdepends=('noctalia: optional Noctalia 5 desktop' 'ttf-geist: desktop font' 'papirus-icon-theme: launcher icons' 'fuzzel: application launcher' 'kitty: terminal shortcut' 'xorg-xwayland: X11 applications' 'waybar: panel' 'jq: Waybar example')
 provides=(fliegen)
@@ -39,6 +39,8 @@ check() {
 package() {
     cd fliegen
     install -Dm755 target/release/{fliegen,fliegenctl} -t "$pkgdir/usr/bin/"
+    install -Dm755 packaging/fliegen-session "$pkgdir/usr/bin/fliegen-session"
+    install -Dm644 packaging/fliegen.desktop "$pkgdir/usr/share/wayland-sessions/fliegen.desktop"
     install -Dm644 config.kdl examples/noctalia.toml examples/fuzzel.ini examples/waybar.{css,jsonc} -t "$pkgdir/usr/share/fliegen/"
     install -Dm644 LICENSE LICENSE-Smithay -t "$pkgdir/usr/share/licenses/$pkgname/"
 }
