@@ -50,7 +50,9 @@ impl App {
         let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
         let boxes = slots(
             &cols,
-            ((self.size.w as f64 * self.config.column_width) as i32).max(120),
+            ((self.size.w as f64 * self.config.column_width) as i32)
+                .max(self.config.min_width.min(self.size.w - 2 * self.config.gap))
+                .max(120),
             area.size.h,
             self.config.gap,
         );

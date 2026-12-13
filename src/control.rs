@@ -19,14 +19,16 @@ pub struct Config {
     pub blur: f32,
     pub shadows: bool,
     pub column_width: f64,
+    pub min_width: i32,
     pub opacity: f32,
+    pub inactive_opacity: f32,
     pub background: [f32; 3],
     pub floating: bool,
 }
 impl Default for Config {
     fn default() -> Self {
         Self {
-            gap: 14,
+            gap: 25,
             launcher: vec!["fuzzel".into()],
             binds: [
                 ("Space", "launcher"),
@@ -45,11 +47,13 @@ impl Default for Config {
             .map(|(k, v)| (key(k).unwrap(), v.into()))
             .collect(),
             minimap: true,
-            radius: 12.,
+            radius: 16.,
             blur: 0.,
             shadows: true,
-            column_width: 0.6,
+            column_width: 0.5,
+            min_width: 860,
             opacity: 1.,
+            inactive_opacity: 0.9,
             background: [0.043, 0.055, 0.082],
             floating: false,
         }
@@ -169,6 +173,14 @@ fn parse(s: &str) -> Result<Config, String> {
                     .filter(|n| (0..=200).contains(n))
                     .ok_or("gap expects an integer in 0..200")? as i32
             }
+            "minimum-column-width" => {
+                c.min_width = args[0]
+                    .value()
+                    .as_integer()
+                    .filter(|n| (0..=8192).contains(n))
+                    .ok_or("minimum-column-width expects 0..8192")?
+                    as i32
+            }
             "column-width" => c.column_width = num(0, 0.1, 1.)?,
             "background" => {
                 c.background = [
@@ -179,6 +191,7 @@ fn parse(s: &str) -> Result<Config, String> {
             }
             "radius" => c.radius = num(0, 0., 100.)? as f32,
             "blur" => c.blur = num(0, 0., 12.)? as f32,
+            "inactive-opacity" => c.inactive_opacity = num(0, 0.05, 1.)? as f32,
             "opacity" => c.opacity = num(0, 0.05, 1.)? as f32,
             "floating" => c.floating = boolean()?,
             "minimap" => c.minimap = boolean()?,
@@ -301,6 +314,7 @@ pub fn install(
     }
     let socket = UnixDatagram::bind(&path)?;
     socket.set_nonblocking(true)?;
+
     handle.insert_source(
         Generic::new(socket, Interest::READ, PollMode::Level),
         |_, sock, app| {

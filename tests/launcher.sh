@@ -20,14 +20,17 @@ printf "%s" "$WAYLAND_DISPLAY" > "$XDG_RUNTIME_DIR/launched"
 exec zenity --info --text=fliegenprobe
 SH
 chmod +x "$tmp/probe"
-fliegen >"$tmp/log" &
+fliegen "$@" >"$tmp/log" &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -rf "$tmp"' EXIT
 for i in {1..100}; do grep -q '^WAYLAND_DISPLAY=' "$tmp/log" && break; sleep .1; done
 export WAYLAND_DISPLAY=$(sed -n 's/^WAYLAND_DISPLAY=//p' "$tmp/log")
 test -n "$WAYLAND_DISPLAY"
 host=$(xdotool search --name '^fliegen' | head -1)
-xdotool windowfocus "$host" key alt+space
+if [[ "${1:-}" == --noctalia ]]; then sleep 3; fi
+xdotool windowfocus "$host"
+sleep .2
+xdotool key alt+space
 sleep 1
 xdotool type --delay 25 fliegenprobe
 xdotool key Return

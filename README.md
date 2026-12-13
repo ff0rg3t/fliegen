@@ -92,3 +92,9 @@ Install Fuzzel and use Alt + Space or `fliegenctl launcher`. Start typing, press
 Set `launcher "rofi" "-show" "drun"` for a Wayland-capable Rofi or `launcher "wofi" "--show" "drun"` for Wofi in config.kdl. Arguments are passed directly without shell evaluation. Fuzzel uses its own settings by default. To use the bundled theme set `FLIEGEN_FUZZEL_CONFIG="$PWD/examples/fuzzel.ini"` before launching fliegen.
 
 With Fuzzel 1.15+, xdotool and the nested test dependencies, run `xvfb-run -a bash tests/launcher.sh` to check keyboard input, application search and display inheritance.
+
+## Noctalia desktop
+
+Install native Noctalia 5 and run `FLIEGEN_WALLPAPER="$HOME/Pictures/Wallpapers/waves.png" fliegen --noctalia`. The shell runs on the nested socket, using [a dedicated profile](examples/noctalia.toml) with a 38 px bar, auto-hiding dock, monochrome palette and application grid. The compositor reads KDL. Noctalia uses its own TOML format. The profile lives under XDG_RUNTIME_DIR, separately from your login session. Each launch regenerates the base profile. The launcher shortcut and `fliegenctl launcher` use the Noctalia panel while it runs.
+
+The default gap is 25 px, corner radius is 16 px and inactive opacity is 0.9. The minimap appears in overview. Set `minimum-column-width 0` for proportional columns even on narrow nested outputs. For a private integration test use `dbus-run-session -- xvfb-run -a bash tests/launcher.sh --noctalia`.

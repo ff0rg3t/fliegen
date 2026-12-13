@@ -1,0 +1,105 @@
+# Private Noctalia 5 profile for the nested fliegen display.
+[shell]
+setup_wizard_enabled = false
+font_family = "Geist"
+offline_mode = true
+polkit_agent = false
+clipboard_enabled = false
+telemetry_enabled = false
+corner_radius_scale = 1.15
+
+[shell.launcher]
+layout = "full"
+default_view = "all"
+app_grid = true
+search_position = "top"
+width = 740
+show_session_button = false
+fetch_exchange_rates = false
+show_app_origin_indicator = false
+
+[shell.panel]
+launcher_placement = "floating"
+transparency_mode = "soft"
+border_color = "#39393d"
+border_width = 1.0
+
+[theme]
+sync_color_scheme = false
+mode = "dark"
+source = "wallpaper"
+wallpaper_scheme = "m3-monochrome"
+pure_black_dark = false
+
+[theme.templates]
+enable_builtin_templates = false
+enable_community_templates = false
+
+[wallpaper]
+enabled = true
+fill_mode = "crop"
+transition = ["fade"]
+transition_duration = 300
+
+[notification]
+enable_daemon = false
+
+[bar.main]
+position = "top"
+thickness = 38
+margin_edge = 8
+margin_ends = 8
+background_opacity = 0.94
+padding = 14
+radius = 19
+widget_spacing = 8
+reserve_space = true
+shadow = true
+start = ["launcher", "canvas", "terminal"]
+center = ["clock"]
+end = ["media", "network", "volume", "control-center"]
+
+[widget.clock]
+format = "{:%a, %d %b   ·   %H:%M}"
+
+[widget.canvas]
+type = "custom_button"
+glyph = "layout-grid"
+label = "fliegen"
+tooltip = "Overview · scroll to switch windows"
+[widget.canvas.actions]
+left = "exec fliegenctl overview"
+right = "exec fliegenctl home"
+scroll_up = "exec fliegenctl prev"
+scroll_down = "exec fliegenctl next"
+
+[widget.terminal]
+type = "custom_button"
+glyph = "terminal"
+tooltip = "Kitty"
+[widget.terminal.actions]
+left = "exec fliegenctl terminal"
+
+[dock]
+enabled = true
+auto_hide = true
+reserve_space = false
+icon_size = 40
+margin_edge = 8
+radius = 22
+launcher_position = "start"
+pinned = ["kitty", "org.gnome.Nautilus","firefox"]
+
+[widget.network]
+show_label = false
+[widget.volume]
+show_label = false
+[widget.media]
+peek = true
+[widget.launcher]
+glyph = "apps"
+
+[idle.behavior.lock]
+enabled = false
+[idle.behavior.screen-off]
+enabled = false

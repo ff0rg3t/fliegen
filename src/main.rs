@@ -465,6 +465,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     seat.add_keyboard(Default::default(), 350, 30)?;
     seat.add_pointer();
     let mut host = winit::event_loop::EventLoop::new()?;
+    smithay::wayland::shell::xdg::decoration::XdgDecorationState::new::<App>(&dh);
     let _outputs = OutputManagerState::new_with_xdg_output::<App>(&dh);
     let (renderer, mut heads) = host::open(&host, &dh)?;
     let output = heads[0].output.clone();
@@ -523,8 +524,13 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     app.session.socket = socket.socket_name().to_owned();
     app.session.xdisplay = xdisplay;
-    if let Some(cmd) = std::env::args_os().nth(1) {
-        app.session.spawn(cmd, std::env::args_os().skip(2))?;
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.peek().is_some_and(|s| s == "--noctalia") {
+        args.next();
+        app.session.start_noctalia()?;
+    }
+    if let Some(cmd) = args.next() {
+        app.session.spawn(cmd, args)?;
     }
     handle.insert_source(socket, |stream, _, app| {
         if let Err(e) = app
@@ -617,6 +623,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             continue;
         }
         app.dirty = false;
+
         app.motion(start.elapsed().as_millis() as u32);
         let style = (
             app.config.radius,
@@ -633,3 +640,19 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+use smithay::reexports::wayland_protocols::xdg::decoration::zv1::server::zxdg_toplevel_decoration_v1::Mode as Decoration;
+impl smithay::wayland::shell::xdg::decoration::XdgDecorationHandler for App {
+    fn new_decoration(&mut self, surface: ToplevelSurface) {
+        surface.with_pending_state(|s| s.decoration_mode = Some(Decoration::ServerSide));
+        surface.send_pending_configure();
+    }
+    fn request_mode(&mut self, surface: ToplevelSurface, mode: Decoration) {
+        surface.with_pending_state(|s| s.decoration_mode = Some(mode));
+        surface.send_pending_configure();
+    }
+    fn unset_mode(&mut self, surface: ToplevelSurface) {
+        self.new_decoration(surface);
+    }
+}
+smithay::delegate_xdg_decoration!(App);

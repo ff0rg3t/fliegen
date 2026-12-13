@@ -169,10 +169,10 @@ impl Head {
         };
         let mut fb = renderer.bind(&mut self.surface)?;
         let mut elements = Vec::new();
-        if output == &app.output {
+        app.render_layers(output, true, renderer, start.elapsed(), &mut elements);
+        if output == &app.output && app.overview.is_some() {
             effects.minimap(app, &mut elements);
         }
-        app.render_layers(output, true, renderer, start.elapsed(), &mut elements);
         for v in app.views.iter().rev() {
             let bounds = v.win.bbox_with_popups();
             let p = cam.screen(v.pos + bounds.loc.to_f64());
@@ -187,20 +187,22 @@ impl Head {
             }
             v.win.output_enter(output, bounds);
             let loc = cam.screen(v.pos).to_physical_precise_round(1.);
+            let active = app.views.last().is_some_and(|last| last.id == v.id);
             for e in v
                 .win
                 .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
                     renderer,
                     loc,
                     1.0.into(),
-                    app.config.opacity,
+                    app.config.opacity
+                        * if active {
+                            1.
+                        } else {
+                            app.config.inactive_opacity
+                        },
                 )
             {
-                let blur = if app.views.last().is_some_and(|last| last.id == v.id) {
-                    0.
-                } else {
-                    app.config.blur
-                };
+                let blur = if active { 0. } else { app.config.blur };
                 elements.push(
                     effects::Styled {
                         inner: RescaleRenderElement::from_element(e, loc, z),

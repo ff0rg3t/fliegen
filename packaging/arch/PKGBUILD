@@ -7,7 +7,7 @@ url='https://github.com/ff0rg3t/fliegen'
 license=(GPL-3.0-only MIT)
 depends=(gcc-libs glibc wayland libxkbcommon libglvnd libx11 libxcursor libxrandr libxi libxinerama)
 makedepends=(cargo git pkgconf)
-optdepends=('fuzzel: application launcher' 'kitty: terminal shortcut' 'xorg-xwayland: X11 applications' 'waybar: panel' 'jq: Waybar example')
+optdepends=('noctalia: optional Noctalia 5 desktop' 'ttf-geist: desktop font' 'papirus-icon-theme: launcher icons' 'fuzzel: application launcher' 'kitty: terminal shortcut' 'xorg-xwayland: X11 applications' 'waybar: panel' 'jq: Waybar example')
 provides=(fliegen)
 conflicts=(fliegen)
 source=("fliegen::git+${FLIEGEN_REPO:-$url.git}")
@@ -39,6 +39,6 @@ check() {
 package() {
     cd fliegen
     install -Dm755 target/release/{fliegen,fliegenctl} -t "$pkgdir/usr/bin/"
-    install -Dm644 config.kdl examples/fuzzel.ini examples/waybar.{css,jsonc} -t "$pkgdir/usr/share/fliegen/"
+    install -Dm644 config.kdl examples/noctalia.toml examples/fuzzel.ini examples/waybar.{css,jsonc} -t "$pkgdir/usr/share/fliegen/"
     install -Dm644 LICENSE LICENSE-Smithay -t "$pkgdir/usr/share/licenses/$pkgname/"
 }

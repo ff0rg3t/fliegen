@@ -116,7 +116,7 @@ impl Effects {
             )
         });
         shadow.resize(
-            Rectangle::new((p.x - 24, p.y - 18).into(), (s.w + 48, s.h + 48).into()),
+            Rectangle::new((p.x - 35, p.y - 30).into(), (s.w + 70, s.h + 70).into()),
             None,
         );
         elements.push(shadow.clone().into());
@@ -158,7 +158,7 @@ impl Effects {
         };
         let (l, t) = project(a);
         let (r, b) = project(b);
-        let c = [0.35, 0.91, 0.88, 1.];
+        let c = [0.85, 0.86, 0.91, 1.];
         for edge in [
             (l, t, r - l, 2),
             (l, b, r - l, 2),
@@ -176,13 +176,13 @@ impl Effects {
                 (s.w as f64 * k) as i32,
                 (s.h as f64 * k) as i32,
                 if i == 0 {
-                    [0.43, 0.59, 0.97, 1.]
+                    [0.63, 0.65, 0.72, 1.]
                 } else {
-                    [0.23, 0.28, 0.39, 1.]
+                    [0.25, 0.25, 0.28, 1.]
                 },
             );
         }
-        rect(x, y, 196, 124, [0.024, 0.033, 0.06, 0.92]);
+        rect(x, y, 196, 124, [0.052, 0.052, 0.06, 0.92]);
         self.map.truncate(i);
     }
 }
