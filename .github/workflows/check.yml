@@ -11,7 +11,7 @@ jobs:
       - name: Install build and nested test dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgbm-dev libdrm-dev libseat-dev libinput-dev libudev-dev desktop-file-utils libxkbcommon-x11-dev libxkbcommon-dev xkb-data libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxinerama1 libxcb-xkb1 libwayland-dev libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri xvfb xdotool xauth xwayland xterm zenity jq waybar dbus-x11
+          sudo apt-get install -y pkg-config libgbm-dev libdrm-dev libseat-dev libinput-dev libudev-dev desktop-file-utils libxkbcommon-x11-dev libxkbcommon-dev xkb-data libx11-xcb1 libxcursor1 libxi6 libxrandr2 libxinerama1 libxcb-xkb1 libwayland-dev libegl1-mesa-dev libgles2-mesa-dev libgl1-mesa-dri xvfb xdotool xauth xwayland xterm grim xclip wl-clipboard zenity jq waybar dbus-x11
           rustup toolchain install stable --profile minimal --component rustfmt,clippy
           rustup default stable
       - run: cargo fmt --check
@@ -25,5 +25,6 @@ jobs:
         run: |
           FLIEGEN_OUTPUTS=2 timeout 45 dbus-run-session -- xvfb-run -a bash tests/nested.sh
           timeout 45 dbus-run-session -- xvfb-run -a bash tests/x11.sh
+          timeout 45 dbus-run-session -- xvfb-run -a bash tests/clipboard.sh
           timeout 45 dbus-run-session -- xvfb-run -a bash tests/waybar.sh
       - run: cargo build --release --locked

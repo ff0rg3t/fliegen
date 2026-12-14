@@ -74,9 +74,13 @@ Overview animates to 75% scale or further out to fit the canvas. The minimap sho
 
 ## Screenshots
 
-Install `grim` for screenshots, `slurp` for region selection and `wl-clipboard` to copy PNGs. Press Print or Ctrl + Print for the desktop, Alt + Print for the focused window's visible rectangle, or Super + Shift + S / Ctrl + Shift + S to select an area. Press Escape to cancel selection. Files go to the Screenshots folder under XDG Pictures unless GRIM_DEFAULT_DIR is set.
+Press **Print** to freeze the desktop. Drag to select an area, then press **Ctrl+C** for clipboard only or **Space / Enter** to copy and save. Use **Ctrl+V** in a chat to paste the PNG. Escape cancels. The selector remembers the last rectangle, accepts a new drag and supports holding Space during a drag to move the selection. P toggles a pointer marker.
 
-The equivalent commands are `fliegenctl screenshot`, `fliegenctl screenshot window` and `fliegenctl screenshot region`. The reply acknowledges launching the helper. Capture uses wlr-screencopy v1 with shared memory, limited to /usr/bin/grim on Linux. It captures the composed image, including overlapping surfaces. This does not implement a screencast portal.
+**Ctrl+Print** captures the desktop and **Alt+Print** captures the visible rectangle of the focused window. **Super+Shift+S** and **Ctrl+Shift+S** capture immediately after a drag. These shortcuts copy and save under XDG Pictures/Screenshots unless GRIM_DEFAULT_DIR is set.
+
+Install `grim`, `wl-clipboard` and `slurp`. The interactive selector uses Python 3, PyGObject, Pycairo, GTK 4 and gtk4-layer-shell. Without them Print falls back to slurp. The compositor exposes clipboard control to the installed wl-copy and wl-paste binaries and bridges the clipboard to focused XWayland clients.
+
+The CLI commands are `fliegenctl screenshot`, `fliegenctl screenshot window` and `fliegenctl screenshot region`. The reply acknowledges launching the helper. Capture uses wlr-screencopy v1 with shared memory, limited to /usr/bin/grim on Linux. It captures the composed image, including overlapping surfaces. This does not implement a screencast portal.
 
 ## Configuration
 

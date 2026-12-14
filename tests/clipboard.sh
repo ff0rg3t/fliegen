@@ -32,6 +32,11 @@ timeout 5 xclip -selection clipboard -o -t image/png >"$tmp/x11"
 cmp "$tmp/wayland" "$tmp/shots/"*.png
 cmp "$tmp/x11" "$tmp/wayland"
 xdotool getwindowfocus getwindowname | grep -qx paste
+# Exercise X11 INCR transfers used by full-resolution photographs.
+head -c 2097152 /dev/urandom >"$tmp/large"
+wl-copy -t image/png <"$tmp/large"
+sleep .2
+timeout 8 xclip -selection clipboard -o -t image/png | cmp "$tmp/large" -
 printf 'from x11' | xclip -selection clipboard -in
 sleep .3
 test "$(timeout 3 wl-paste -n)" = 'from x11'

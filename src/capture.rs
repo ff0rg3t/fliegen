@@ -269,7 +269,7 @@ impl App {
             return Err("Install grim to capture screenshots".into());
         }
         let option = match mode {
-            "screen" | "region" => mode.to_string(),
+            "screen" | "region" | "interactive" => mode.to_string(),
             "window" => {
                 let view = self.views.last().ok_or("no focused window")?;
                 let g = view.win.geometry();
@@ -293,6 +293,9 @@ impl App {
                     include_str!("screenshot.sh").into(),
                     "fliegen-screenshot".into(),
                     option.into(),
+                    include_str!("screenshot_ui.py").into(),
+                    self.cursor.x.round().to_string().into(),
+                    self.cursor.y.round().to_string().into(),
                 ],
             )
             .map_err(|e| e.to_string())

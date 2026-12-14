@@ -27,7 +27,7 @@ grim -t ppm -g "600,30 20x200" "$tmp/sample.ppm"
 fliegenctl pan 0 115
 sleep .3
 grim -g "0,0 100x80" "$tmp/crop.png"
-xdotool key Print
+xdotool key ctrl+Print
 sleep .8
 xdotool key alt+Print
 sleep .8
@@ -56,6 +56,34 @@ print(sizes)
 assert (1280,800) in sizes and (602,750) in sizes
 assert any(abs(w-240)<=1 and abs(h-180)<=1 for w,h in sizes)
 PY
+xdotool key Print
+sleep 1
+xdotool mousemove --window "$host" 280 150 mousedown 1
+sleep .1
+xdotool mousemove --window "$host" 639 369
+sleep .15
+xdotool mouseup 1 key ctrl+c
+sleep .6
+timeout 3 wl-paste -n -t image/png > "$tmp/copied"
+python - "$tmp" <<'PY2'
+import sys,pathlib,struct
+tmp=pathlib.Path(sys.argv[1])
+assert len(list((tmp/'shots').glob('*.png')))==3
+assert struct.unpack('>II',(tmp/'copied').read_bytes()[16:24])==(360,220)
+PY2
+xdotool key Print
+sleep 1
+xdotool key space
+sleep .6
+timeout 3 wl-paste -n -t image/png > "$tmp/saved"
+cmp "$tmp/copied" "$tmp/saved"
+test "$(find "$tmp/shots" -name '*.png' | wc -l)" = 4
+xdotool key Print
+sleep .9
+xdotool key Escape
+sleep .4
+timeout 3 wl-paste -n -t image/png | cmp "$tmp/saved" -
+test "$(find "$tmp/shots" -name '*.png' | wc -l)" = 4
 fliegenctl close
 sleep .3
 fliegenctl quit

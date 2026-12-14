@@ -113,8 +113,10 @@ pub fn binding(key: PhysicalKey, m: &ModifiersState) -> Option<String> {
         return Some(
             if m.alt {
                 "capture-window"
-            } else {
+            } else if m.ctrl {
                 "capture-screen"
+            } else {
+                "capture-interactive"
             }
             .into(),
         );
