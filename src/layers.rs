@@ -114,7 +114,7 @@ impl App {
 
 impl App {
     // Layer-shell launchers own the keyboard until dismissed or unmapped.
-    pub fn exclusive_layer(&self) -> Option<WlSurface> {
+    pub fn exclusive_layer(&self) -> Option<Focus> {
         for output in &self.outputs {
             let map = layer_map_for_output(output);
             for level in [Layer::Overlay, Layer::Top] {
@@ -127,7 +127,7 @@ impl App {
                         && layer.cached_state().keyboard_interactivity
                             == wlr_layer::KeyboardInteractivity::Exclusive
                     {
-                        return Some(layer.wl_surface().clone());
+                        return Some(Focus::Native(layer.wl_surface().clone()));
                     }
                 }
             }
@@ -141,7 +141,7 @@ impl App {
             return;
         }
         self.layer_focused = wanted.is_some();
-        let focus = wanted.or_else(|| self.views.last()?.win.wl_surface().map(|s| s.into_owned()));
+        let focus = wanted.or_else(|| self.views.iter().rev().find_map(View::keyboard_target));
         if kb.current_focus() != focus {
             kb.set_focus(self, focus, SERIAL.next_serial());
         }

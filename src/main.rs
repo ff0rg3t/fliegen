@@ -11,7 +11,9 @@ use winit::{
 };
 mod control;
 mod effects;
+mod keyboard;
 mod launch;
+use keyboard::Focus;
 mod layers;
 mod layout;
 mod native;
@@ -87,6 +89,7 @@ struct App {
     dma: smithay::wayland::dmabuf::DmabufState,
     renderer: std::cell::RefCell<GlesRenderer>,
     outputs: Vec<Output>,
+    x_popups: Vec<View>,
     wm: Option<smithay::xwayland::X11Wm>,
     xshell: smithay::wayland::xwayland_shell::XWaylandShellState,
     output: Output,
@@ -125,7 +128,10 @@ impl App {
             self.toggle_fullscreen();
         }
         let v = self.views.remove(index);
-        let surface = v.win.wl_surface().map(|s| s.into_owned());
+        let surface = v.keyboard_target();
+        if let (Some(wm), Some(x)) = (&mut self.wm, v.win.x11_surface()) {
+            let _ = wm.raise_window(x);
+        }
         self.views.push(v);
         for (i, v) in self.views.iter().enumerate() {
             if v.win.set_activated(i + 1 == self.views.len())
@@ -159,7 +165,9 @@ impl App {
         } else {
             self.cam.world(self.cursor)
         };
-        let focus = layer.or_else(|| self.hit().map(|(_, f)| f));
+        let focus = layer
+            .or_else(|| self.x_popup_hit())
+            .or_else(|| self.hit().map(|(_, f)| f));
         ptr.motion(
             self,
             focus,
@@ -244,9 +252,11 @@ impl App {
         let alt = kb.modifier_state().alt;
         let logo = kb.modifier_state().logo;
         if state == ElementState::Pressed {
-            let hit = (self.layer_hit().is_none() && self.exclusive_layer().is_none())
-                .then(|| self.hit())
-                .flatten();
+            let hit = (self.layer_hit().is_none()
+                && self.exclusive_layer().is_none()
+                && self.x_popup_hit().is_none())
+            .then(|| self.hit())
+            .flatten();
             if let Some((i, _)) = hit {
                 self.focus(i);
                 if button == 0x110
@@ -269,6 +279,7 @@ impl App {
             if self.layer_hit().is_none()
                 && self.nav.fullscreen().is_none()
                 && self.exclusive_layer().is_none()
+                && self.x_popup_hit().is_none()
                 && ((button == 0x112 && kb.modifier_state().ctrl)
                     || ((alt || logo) && button == 0x110 && self.hit().is_some()))
             {
@@ -486,9 +497,13 @@ impl XdgShellHandler for App {
         let kb = self.seat.get_keyboard().unwrap();
         if kb
             .current_focus()
-            .is_some_and(|f| f.client() == s.wl_surface().client())
+            .is_some_and(|f| f.wl_surface().and_then(|w| w.client()) == s.wl_surface().client())
         {
-            kb.set_focus(self, Some(s.wl_surface().clone()), SERIAL.next_serial());
+            kb.set_focus(
+                self,
+                Some(Focus::Native(s.wl_surface().clone())),
+                SERIAL.next_serial(),
+            );
         }
     }
     fn reposition_request(&mut self, s: PopupSurface, p: PositionerState, token: u32) {
@@ -553,6 +568,7 @@ impl CompositorHandler for App {
         for v in self
             .views
             .iter()
+            .chain(&self.x_popups)
             .chain(self.nav.hidden.values().flat_map(|(vs, _)| vs))
         {
             if v.win.wl_surface().as_deref() == Some(surface) {
@@ -569,7 +585,7 @@ impl ShmHandler for App {
 }
 
 impl SeatHandler for App {
-    type KeyboardFocus = WlSurface;
+    type KeyboardFocus = Focus;
     type PointerFocus = WlSurface;
     type TouchFocus = WlSurface;
 
@@ -577,8 +593,12 @@ impl SeatHandler for App {
         &mut self.seat_state
     }
 
-    fn focus_changed(&mut self, _seat: &Seat<Self>, focused: Option<&WlSurface>) {
-        set_data_device_focus(&self.dh, &self.seat, focused.and_then(Resource::client));
+    fn focus_changed(&mut self, _seat: &Seat<Self>, focused: Option<&Focus>) {
+        set_data_device_focus(
+            &self.dh,
+            &self.seat,
+            focused.and_then(|f| f.wl_surface()?.client()),
+        );
     }
     fn cursor_image(
         &mut self,
@@ -661,6 +681,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         dma: buffers::setup(&dh, &renderer),
         renderer: std::cell::RefCell::new(renderer),
         outputs,
+        x_popups: Vec::new(),
         wm: None,
         xshell: smithay::wayland::xwayland_shell::XWaylandShellState::new::<App>(&dh),
         output: output.clone(),
@@ -827,6 +848,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         }
         app.dirty = false;
 
+        app.sync_x_geometry();
         app.motion(start.elapsed().as_millis() as u32);
         let style = (
             app.config.radius,

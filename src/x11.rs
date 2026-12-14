@@ -40,35 +40,76 @@ impl XWaylandShellHandler for App {
     fn xwayland_shell_state(&mut self) -> &mut XWaylandShellState {
         &mut self.xshell
     }
-    fn surface_associated(&mut self, _: XwmId, s: WlSurface, x: X11Surface) {
+    fn surface_associated(&mut self, _: XwmId, _: WlSurface, x: X11Surface) {
         if self
             .views
             .last()
             .is_some_and(|v| v.win.x11_surface() == Some(&x))
             && !x.is_override_redirect()
+            && self.exclusive_layer().is_none()
         {
-            self.seat
-                .get_keyboard()
-                .unwrap()
-                .set_focus(self, Some(s), SERIAL.next_serial());
+            self.seat.get_keyboard().unwrap().set_focus(
+                self,
+                Some(Focus::X11(x)),
+                SERIAL.next_serial(),
+            );
         }
     }
 }
 delegate_xwayland_shell!(App);
 impl App {
+    // X clients place menus in root coordinates. Keep the root in logical
+    // pixels relative to the camera, with zoom applied only by the renderer.
+    pub fn sync_x_geometry(&mut self) {
+        if self.wm.is_none() {
+            return;
+        }
+        for v in &self.views {
+            let Some(x) = v.win.x11_surface() else {
+                continue;
+            };
+            let mut rect = x.geometry();
+            let mut loc = (v.pos - self.cam.pos).to_i32_round::<i32>();
+            loc.x = loc.x.clamp(i16::MIN.into(), i16::MAX.into());
+            loc.y = loc.y.clamp(i16::MIN.into(), i16::MAX.into());
+            if rect.loc != loc {
+                rect.loc = loc;
+                let _ = x.configure(rect);
+            }
+        }
+        for v in &mut self.x_popups {
+            if let Some(x) = v.win.x11_surface() {
+                v.pos = self.cam.pos + x.geometry().loc.to_f64();
+            }
+        }
+    }
+
+    pub fn x_popup_hit(&self) -> Option<(WlSurface, P)> {
+        let at = self.cam.world(self.cursor);
+        self.x_popups.iter().rev().find_map(|v| {
+            let (s, loc) = v.win.surface_under(at - v.pos, WindowSurfaceType::ALL)?;
+            Some((s, v.pos + loc.to_f64()))
+        })
+    }
+
     fn map_x(&mut self, x: X11Surface) {
-        if self.views.iter().any(|v| v.win.x11_surface() == Some(&x)) {
+        if self
+            .views
+            .iter()
+            .chain(&self.x_popups)
+            .any(|v| v.win.x11_surface() == Some(&x))
+        {
             return;
         }
         self.next_id += 1;
         let popup = x.is_override_redirect();
         let pos = if popup {
-            x.geometry().loc.to_f64()
+            self.cam.pos + x.geometry().loc.to_f64()
         } else {
             self.cam.world((80., 80.).into())
         };
         let column = (!popup && !self.config.floating).then_some(self.next_id);
-        self.views.push(View {
+        let view = View {
             win: Window::new_x11_window(x),
             pos,
             goal: pos,
@@ -76,20 +117,36 @@ impl App {
             id: self.next_id,
             column,
             requested: None,
-        });
+        };
+        if popup {
+            self.x_popups.push(view);
+            self.dirty = true;
+            return;
+        }
+        self.views.push(view);
         self.arrange();
-        if !popup {
-            self.focus(self.views.len() - 1);
-            if column.is_some() {
-                self.reveal(false);
-            }
+        self.focus(self.views.len() - 1);
+        if column.is_some() {
+            self.reveal(false);
         }
     }
     fn remove_x(&mut self, x: &X11Surface) {
+        if x.is_override_redirect() {
+            self.x_popups.retain(|v| v.win.x11_surface() != Some(x));
+            self.dirty = true;
+            return;
+        }
         for (vs, _) in self.nav.hidden.values_mut() {
             vs.retain(|v| v.win.x11_surface() != Some(x));
         }
-        self.views.retain(|v| v.win.x11_surface() != Some(x));
+        let Some(i) = self
+            .views
+            .iter()
+            .position(|v| v.win.x11_surface() == Some(x))
+        else {
+            return;
+        };
+        self.views.remove(i);
         if self
             .nav
             .fullscreen()
@@ -98,7 +155,7 @@ impl App {
             self.toggle_fullscreen();
         }
         self.arrange();
-        if !self.views.is_empty() {
+        if i == self.views.len() && !self.views.is_empty() {
             self.focus(self.views.len() - 1);
         }
     }
@@ -168,11 +225,11 @@ impl XwmHandler for App {
     ) {
         if x.is_override_redirect()
             && let Some(v) = self
-                .views
+                .x_popups
                 .iter_mut()
                 .find(|v| v.win.x11_surface() == Some(&x))
         {
-            v.pos = g.loc.to_f64();
+            v.pos = self.cam.pos + g.loc.to_f64();
             self.dirty = true;
         }
     }

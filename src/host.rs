@@ -213,8 +213,12 @@ pub fn scene(
     if output == &app.output && app.overview.is_some() {
         effects.minimap(app, &mut elements);
     }
-    for v in app.views.iter().rev() {
-        if app.nav.fullscreen().is_some_and(|id| id != v.id) {
+    for v in app.x_popups.iter().rev().chain(app.views.iter().rev()) {
+        let popup = v
+            .win
+            .x11_surface()
+            .is_some_and(|x| x.is_override_redirect());
+        if !popup && app.nav.fullscreen().is_some_and(|id| id != v.id) {
             v.win.output_leave(output);
             continue;
         }
@@ -231,7 +235,7 @@ pub fn scene(
         }
         v.win.output_enter(output, bounds);
         let loc = cam.screen(v.pos).to_physical_precise_round(1.);
-        let active = app.views.last().is_some_and(|last| last.id == v.id);
+        let active = popup || app.views.last().is_some_and(|last| last.id == v.id);
         for e in v
             .win
             .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
@@ -252,7 +256,7 @@ pub fn scene(
                     inner: RescaleRenderElement::from_element(e, loc, z),
                     shader: effects.shader.clone(),
                     effect: (
-                        if app.nav.fullscreen().is_some() {
+                        if popup || app.nav.fullscreen().is_some() {
                             0.
                         } else {
                             app.config.radius * z as f32
@@ -263,7 +267,7 @@ pub fn scene(
                 .into(),
             );
         }
-        if app.config.shadows && app.nav.fullscreen().is_none() {
+        if !popup && app.config.shadows && app.nav.fullscreen().is_none() {
             effects.shade(v, cam, &mut elements);
         }
         v.win
