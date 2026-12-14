@@ -267,7 +267,8 @@ impl App {
             if self.layer_hit().is_none()
                 && self.nav.fullscreen().is_none()
                 && self.exclusive_layer().is_none()
-                && (button == 0x112 || ((alt || logo) && button == 0x110 && self.hit().is_some()))
+                && ((button == 0x112 && kb.modifier_state().ctrl)
+                    || ((alt || logo) && button == 0x110 && self.hit().is_some()))
             {
                 self.stop();
                 if button == 0x110 {

@@ -60,7 +60,7 @@ Each workspace keeps its own windows and camera. IPC examples include `fliegenct
 | Input | Action |
 | --- | --- |
 | Alt + Space / Return | Open the app launcher / start Kitty |
-| Middle drag | Pan with inertia |
+| Ctrl + middle drag | Pan with inertia. Plain middle-click goes to the client |
 | Alt + scroll, or scroll on empty space | Pan on both axes |
 | Ctrl + scroll | Zoom toward the pointer |
 | Alt + left drag | Detach and move a window |
