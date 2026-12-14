@@ -284,12 +284,14 @@ impl App {
                 let text=fs::read_to_string(config_dir().join("config.kdl")).map_err(|e|e.to_string())?;
                 self.configure(&text)?;
             }
+            ["screenshot"] => self.screenshot("screen")?,
+            ["screenshot",mode]=>self.screenshot(mode)?,
             ["launcher"] => self.launch()?,
             ["quit"] => self.quit=true,
             [cmd] if self.action(cmd) => {}
             _ => return Err(concat!(
                 "expected status, pan X Y, zoom FACTOR, focus ID, next, prev, tile, ",
-                "float, group, ungroup, overview, home, close, save NAME, restore NAME, launcher, terminal, reload or quit"
+                "float, group, ungroup, overview, home, close, save NAME, restore NAME, launcher, terminal, screenshot [screen|window|region], reload or quit"
             ).into())
         }
         Ok(json!({"ok":true}))

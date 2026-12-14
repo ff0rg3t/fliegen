@@ -72,6 +72,12 @@ Each workspace keeps its own windows and camera. IPC examples include `fliegenct
 
 Overview animates to 75% scale or further out to fit the canvas. The minimap shows the primary viewport in mint and the focused window in blue. Host pinch, pan and double-tap events control zoom, pan and overview when delivered by the backend. On Linux, two-finger scrolling is the most portable gesture. The host may reserve some shortcuts.
 
+## Screenshots
+
+Install `grim` for screenshots, `slurp` for region selection and `wl-clipboard` to copy PNGs. Press Print or Ctrl + Print for the desktop, Alt + Print for the focused window's visible rectangle, or Super + Shift + S / Ctrl + Shift + S to select an area. Press Escape to cancel selection. Files go to the Screenshots folder under XDG Pictures unless GRIM_DEFAULT_DIR is set.
+
+The equivalent commands are `fliegenctl screenshot`, `fliegenctl screenshot window` and `fliegenctl screenshot region`. The reply acknowledges launching the helper. Capture uses wlr-screencopy v1 with shared memory, limited to /usr/bin/grim on Linux. It captures the composed image, including overlapping surfaces. This does not implement a screencast portal.
+
 ## Configuration
 
 Copy [config.kdl](config.kdl) to `$XDG_CONFIG_HOME/fliegen/config.kdl` (normally `~/.config/fliegen/config.kdl`). The compositor checks for edits every 500 ms. A failed parse keeps the previous configuration. Use `fliegenctl reload` for immediate diagnostics.

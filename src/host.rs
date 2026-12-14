@@ -165,8 +165,8 @@ impl Head {
         } else {
             0
         };
-        let mut fb = renderer.bind(&mut self.surface)?;
         let elements = scene(app, output, size, renderer, effects, start, Vec::new());
+        let mut fb = renderer.bind(&mut self.surface)?;
         let result = tracker.render_output(
             renderer,
             &mut fb,
@@ -270,6 +270,13 @@ pub fn scene(
             .send_frame(output, start.elapsed(), None, |_, _| Some(output.clone()));
     }
     app.render_layers(output, false, renderer, start.elapsed(), &mut elements);
+    app.captures.deliver(
+        output,
+        renderer,
+        &elements,
+        app.config.background,
+        start.elapsed(),
+    );
 
     elements
 }

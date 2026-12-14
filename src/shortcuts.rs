@@ -109,6 +109,19 @@ pub fn binding(key: PhysicalKey, m: &ModifiersState) -> Option<String> {
     let PhysicalKey::Code(k) = key else {
         return None;
     };
+    if k == PrintScreen {
+        return Some(
+            if m.alt {
+                "capture-window"
+            } else {
+                "capture-screen"
+            }
+            .into(),
+        );
+    }
+    if k == KeyS && m.shift && (m.logo || m.ctrl) && !m.alt {
+        return Some("capture-region".into());
+    }
     if m.alt && !m.ctrl && !m.logo && k == Tab {
         return Some(if m.shift { "prev" } else { "next" }.into());
     }
@@ -146,7 +159,7 @@ pub fn binding(key: PhysicalKey, m: &ModifiersState) -> Option<String> {
             (_, true, _) => return None,
             (_, _, Tab) => "overview",
             (_, _, Space) => "launcher",
-            (_, _, KeyT | Enter) => "terminal",
+            (_, _, KeyT | Enter | NumpadEnter) => "terminal",
             (_, _, KeyE) => "files",
             (_, _, KeyW) => "browser",
             (_, _, KeyQ) => "close",

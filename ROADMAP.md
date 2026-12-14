@@ -19,7 +19,8 @@
 - [ ] Add independent output scales, hotplug and arbitrary monitor placement.
 - [ ] Measure input-to-present latency, idle wakeups and GPU memory across integrated and discrete graphics. Test sustained load with hundreds of windows.
 - [ ] Test physical touchpads across hosts and expose configurable multi-finger gestures.
-- [ ] Add screen capture protocols and desktop portal integration.
+- [x] Support grim and slurp screenshots over wlr-screencopy v1.
+- [ ] Add portal integration and screencasting.
 
 ## Standalone sessions
 

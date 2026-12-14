@@ -1,6 +1,7 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
 mod buffers;
 mod camera;
+mod capture;
 mod host;
 mod shortcuts;
 use std::os::fd::AsFd;
@@ -76,6 +77,7 @@ struct View {
     pos: P,
 }
 struct App {
+    captures: capture::Captures,
     panels: panels::Panels,
     native: Option<native::Backend>,
     nav: navigation::Navigation,
@@ -649,6 +651,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let output = outputs[0].clone();
     let size = output.current_mode().unwrap().size;
     let mut app = App {
+        captures: capture::Captures::install(&dh),
         panels: panels::Panels::install(&dh),
         native,
         nav: navigation::Navigation::default(),

@@ -178,6 +178,13 @@ impl App {
         (!self.views.is_empty()).then_some((lo, hi))
     }
     pub fn action(&mut self, cmd: &str) -> bool {
+        if let Some(mode) = cmd.strip_prefix("capture-") {
+            if let Err(e) = self.screenshot(mode) {
+                eprintln!("screenshot: {e}");
+                return false;
+            }
+            return true;
+        }
         if self.nav.fullscreen().is_some()
             && !matches!(
                 cmd,
