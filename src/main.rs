@@ -56,7 +56,11 @@ use smithay::{
         compositor::{CompositorClientState, CompositorHandler, CompositorState},
         output::{OutputHandler, OutputManagerState},
         seat::WaylandFocus,
-        selection::{SelectionHandler, data_device::*},
+        selection::{
+            SelectionHandler, SelectionSource, SelectionTarget,
+            data_device::*,
+            wlr_data_control::{DataControlHandler, DataControlState},
+        },
         shell::xdg::{
             PopupSurface, PositionerState, ToplevelSurface, XdgShellHandler, XdgShellState,
         },
@@ -107,6 +111,8 @@ struct App {
     shm_state: ShmState,
     seat_state: SeatState<Self>,
     data_device_state: DataDeviceState,
+    clipboard_control: DataControlState,
+    event_handle: smithay::reexports::calloop::LoopHandle<'static, App>,
     seat: Seat<Self>,
     popups: PopupManager,
     views: Vec<View>,
@@ -527,8 +533,42 @@ impl OutputHandler for App {
     }
 }
 delegate_output!(App);
+smithay::delegate_data_control!(App);
+impl DataControlHandler for App {
+    fn data_control_state(&self) -> &DataControlState {
+        &self.clipboard_control
+    }
+}
+
 impl SelectionHandler for App {
-    type SelectionUserData = ();
+    type SelectionUserData = smithay::xwayland::xwm::XwmId;
+    fn new_selection(
+        &mut self,
+        ty: SelectionTarget,
+        source: Option<SelectionSource>,
+        _: Seat<Self>,
+    ) {
+        if ty == SelectionTarget::Clipboard
+            && let Some(wm) = self.wm.as_mut()
+        {
+            let _ = wm.new_selection(ty, source.map(|s| s.mime_types()));
+            // Smithay 0.7 queues SetSelectionOwner without flushing. A no-op
+            // stacking update flushes the XWM socket even on an idle desktop.
+            let _ = wm.update_stacking_order_upwards(std::iter::empty::<&WlSurface>());
+        }
+    }
+    fn send_selection(
+        &mut self,
+        ty: SelectionTarget,
+        mime: String,
+        fd: OwnedFd,
+        _: Seat<Self>,
+        id: &Self::SelectionUserData,
+    ) {
+        if let Some(wm) = self.wm.as_mut().filter(|wm| wm.id() == *id) {
+            let _ = wm.send_selection(ty, mime, fd, self.event_handle.clone());
+        }
+    }
 }
 
 impl DataDeviceHandler for App {
@@ -610,6 +650,7 @@ impl SeatHandler for App {
 
 #[derive(Default)]
 struct ClientState {
+    clipboard_tool: bool,
     compositor_state: CompositorClientState,
 }
 impl ClientData for ClientState {}
@@ -698,6 +739,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         xdg_shell_state: XdgShellState::new::<App>(&dh),
         shm_state: ShmState::new::<App>(&dh, vec![]),
         data_device_state: DataDeviceState::new::<App>(&dh),
+        event_handle: handle.clone(),
+        clipboard_control: DataControlState::new::<App, _>(&dh, None, |client| {
+            client
+                .get_data::<ClientState>()
+                .is_some_and(|s| s.clipboard_tool)
+        }),
         seat_state,
         seat,
         popups: PopupManager::default(),
@@ -738,10 +785,20 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         app.session.spawn(cmd, args)?;
     }
     handle.insert_source(socket, |stream, _, app| {
-        if let Err(e) = app
-            .dh
-            .insert_client(stream, Arc::new(ClientState::default()))
-        {
+        // Global filters run under the Wayland backend lock. Resolve peer
+        // credentials before insertion to avoid re-entering the display.
+        let clipboard_tool = smithay::reexports::rustix::net::sockopt::socket_peercred(&stream)
+            .ok()
+            .and_then(|c| std::fs::read_link(format!("/proc/{}/exe", c.pid.as_raw_nonzero())).ok())
+            .is_some_and(|exe| {
+                exe == std::path::Path::new("/usr/bin/wl-copy")
+                    || exe == std::path::Path::new("/usr/bin/wl-paste")
+            });
+        let client = ClientState {
+            clipboard_tool,
+            ..Default::default()
+        };
+        if let Err(e) = app.dh.insert_client(stream, Arc::new(client)) {
             eprintln!("{e}");
         }
     })?;

@@ -161,6 +161,32 @@ impl App {
     }
 }
 impl XwmHandler for App {
+    fn allow_selection_access(&mut self, id: XwmId, ty: SelectionTarget) -> bool {
+        ty == SelectionTarget::Clipboard
+            && matches!(
+                self.seat.get_keyboard().and_then(|kb| kb.current_focus()),
+                Some(Focus::X11(x)) if x.xwm_id() == Some(id)
+            )
+    }
+
+    fn send_selection(&mut self, _: XwmId, _: SelectionTarget, mime: String, fd: OwnedFd) {
+        let _ = request_data_device_client_selection(&self.seat, mime, fd);
+    }
+
+    fn new_selection(&mut self, id: XwmId, ty: SelectionTarget, types: Vec<String>) {
+        if ty == SelectionTarget::Clipboard {
+            set_data_device_selection(&self.dh, &self.seat, types, id);
+        }
+    }
+
+    fn cleared_selection(&mut self, id: XwmId, ty: SelectionTarget) {
+        if ty == SelectionTarget::Clipboard
+            && current_data_device_selection_userdata(&self.seat).as_deref() == Some(&id)
+        {
+            clear_data_device_selection(&self.dh, &self.seat);
+        }
+    }
+
     fn xwm_state(&mut self, _: XwmId) -> &mut X11Wm {
         self.wm
             .as_mut()
