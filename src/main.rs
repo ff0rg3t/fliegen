@@ -19,6 +19,7 @@ mod layout;
 mod native;
 mod navigation;
 mod panels;
+mod placement;
 mod x11;
 use camera::{Camera, P};
 use smithay::{
@@ -74,6 +75,8 @@ use std::{
     time::{Duration, Instant},
 };
 struct View {
+    spawn_center: Option<P>,
+    tile_offset: P,
     id: u64,
     column: Option<u64>,
     goal: P,
@@ -449,23 +452,20 @@ impl XdgShellHandler for App {
         &mut self.xdg_shell_state
     }
     fn new_toplevel(&mut self, surface: ToplevelSurface) {
-        let n = self.views.len();
-        let d = 48. + 32. * (n % 10) as f64;
+        let center = self.spawn_center();
         self.next_id += 1;
-        self.views.push(View {
+        let view = View {
+            spawn_center: Some(center),
+            tile_offset: P::default(),
             id: self.next_id,
             column: (!self.config.floating).then_some(self.next_id),
-            goal: P::default(),
+            goal: center,
             speed: P::default(),
             requested: None,
             win: Window::new_wayland_window(surface),
-            pos: self.cam.world((d, d).into()),
-        });
-        self.arrange();
-        self.focus(n);
-        if !self.config.floating {
-            self.reveal(false);
-        }
+            pos: center,
+        };
+        self.place_new(view, center);
     }
     fn fullscreen_request(
         &mut self,
@@ -607,12 +607,13 @@ impl CompositorHandler for App {
         }
         for v in self
             .views
-            .iter()
-            .chain(&self.x_popups)
-            .chain(self.nav.hidden.values().flat_map(|(vs, _)| vs))
+            .iter_mut()
+            .chain(&mut self.x_popups)
+            .chain(self.nav.hidden.values_mut().flat_map(|(vs, _)| vs))
         {
             if v.win.wl_surface().as_deref() == Some(surface) {
                 v.win.on_commit();
+                v.place_buffer();
             }
         }
     }

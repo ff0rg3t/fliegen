@@ -106,10 +106,12 @@ impl App {
         let pos = if popup {
             self.cam.pos + x.geometry().loc.to_f64()
         } else {
-            self.cam.world((80., 80.).into())
+            self.spawn_center()
         };
         let column = (!popup && !self.config.floating).then_some(self.next_id);
         let view = View {
+            tile_offset: P::default(),
+            spawn_center: (!popup && column.is_none()).then_some(pos),
             win: Window::new_x11_window(x),
             pos,
             goal: pos,
@@ -123,12 +125,7 @@ impl App {
             self.dirty = true;
             return;
         }
-        self.views.push(view);
-        self.arrange();
-        self.focus(self.views.len() - 1);
-        if column.is_some() {
-            self.reveal(false);
-        }
+        self.place_new(view, pos);
     }
     fn remove_x(&mut self, x: &X11Surface) {
         if x.is_override_redirect() {

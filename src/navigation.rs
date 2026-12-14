@@ -12,6 +12,7 @@ struct Restore {
 #[derive(Default)]
 pub struct Navigation {
     pub columns: Vec<u64>,
+    pub centers: HashMap<u64, P>,
     pub rows: Vec<u64>,
     pub widths: HashMap<u64, f64>,
     pub heights: HashMap<u64, f64>,
@@ -38,6 +39,7 @@ impl Navigation {
         }
         self.columns.retain(|c| columns.contains(c));
         self.rows.retain(|id| rows.contains(id));
+        self.centers.retain(|c, _| columns.contains(c));
         self.widths.retain(|c, _| columns.contains(c));
         self.heights.retain(|id, _| rows.contains(id));
         for v in views {
@@ -248,6 +250,13 @@ impl App {
                 } else if dir.starts_with("stack-") {
                     self.views.last_mut().unwrap().column = Some(target);
                 } else if moving {
+                    if !vertical
+                        && let (Some(&a), Some(&b)) =
+                            (self.nav.centers.get(&key), self.nav.centers.get(&target))
+                    {
+                        self.nav.centers.insert(key, b);
+                        self.nav.centers.insert(target, a);
+                    }
                     let order = if vertical {
                         &mut self.nav.rows
                     } else {

@@ -67,7 +67,8 @@ impl App {
         order.sort_by_key(|v| self.nav.rows.iter().position(|&n| n == v.id));
         let cols: Vec<_> = order.iter().map(|v| (v.id, v.column)).collect();
         let area = smithay::desktop::layer_map_for_output(&self.output).non_exclusive_zone();
-        let boxes = slots(&cols, &self.nav, &self.config, area.size.w, area.size.h);
+        let mut boxes = slots(&cols, &self.nav, &self.config, area.size.w, area.size.h);
+        placement::anchor_columns(&cols, &mut boxes, &mut self.nav, area, self.config.gap);
         for (v, slot) in order.into_iter().zip(boxes) {
             let fullscreen = self.nav.fullscreen() == Some(v.id);
             let slot = if fullscreen {
@@ -76,14 +77,13 @@ impl App {
                 slot
             };
             if let Some((pos, size)) = slot {
-                v.goal = if fullscreen {
-                    P::default()
-                } else {
-                    pos + area.loc.to_f64()
-                };
+                v.goal = if fullscreen { P::default() } else { pos };
+                if v.requested != Some(size) {
+                    v.tile_offset = P::default();
+                }
                 if let Some(x) = v.win.x11_surface() {
                     let _ = x.configure(smithay::utils::Rectangle::new(
-                        v.goal.to_i32_round(),
+                        (v.goal - self.cam.pos).to_i32_round(),
                         size.into(),
                     ));
                 }
@@ -102,7 +102,7 @@ impl App {
         let mut active = false;
         for v in &mut self.views {
             if v.column.is_some() && self.nav.fullscreen() != Some(v.id) {
-                active |= spring(&mut v.pos, &mut v.speed, v.goal, dt);
+                active |= spring(&mut v.pos, &mut v.speed, v.goal + v.tile_offset, dt);
             }
         }
         if let Some(t) = self.transition.as_mut() {
@@ -145,8 +145,10 @@ impl App {
             - (area.loc.to_f64() + P::from((area.size.w as f64, area.size.h as f64)).upscale(0.5))
                 .downscale(zoom);
         if tiled {
-            if zoom <= 1. {
-                target.y = 0.;
+            if zoom <= 1.
+                && let Some(mid) = v.column.and_then(|c| self.nav.centers.get(&c))
+            {
+                target.y = mid.y - (area.loc.y as f64 + area.size.h as f64 / 2.) / zoom;
             }
             if !force
                 && self
@@ -280,12 +282,23 @@ impl App {
                     && let Some(view) = self.views.last()
                 {
                     let id = view.id;
+                    let g = view.win.geometry();
+                    let mid = view
+                        .column
+                        .and_then(|c| self.nav.centers.get(&c).copied())
+                        .unwrap_or_else(|| {
+                            view.pos
+                                + g.loc.to_f64()
+                                + P::from((g.size.w as f64, g.size.h as f64)).upscale(0.5)
+                        });
+                    self.nav.centers.insert(id, mid);
                     if let Some(peer) = self
                         .views
                         .iter()
                         .find(|other| other.id != id && other.column == Some(id))
                         .map(|v| v.id)
                     {
+                        self.nav.centers.insert(peer, mid);
                         for other in &mut self.views {
                             if other.id != id && other.column == Some(id) {
                                 other.column = Some(peer);
