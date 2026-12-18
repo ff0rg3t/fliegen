@@ -81,14 +81,14 @@ empty_label = "Desktop"
 [dock]
 enabled = true
 auto_hide = true
-smart_auto_hide = true
+smart_auto_hide = false
 show_running = true
 show_dots = true
 show_instance_count = true
 magnification = false
 background_opacity = 0.88
 shadow = true
-reserve_space = true
+reserve_space = false
 icon_size = 40
 margin_edge = 8
 radius_top_left = 22

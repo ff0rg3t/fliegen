@@ -10,6 +10,10 @@ pub struct Session {
     pub xdisplay: Option<String>,
     launcher: Option<Child>,
     noctalia: Option<Child>,
+    shell_command: Option<Command>,
+    retry_at: Option<Instant>,
+    failures: u32,
+    started: Option<Instant>,
     children: Vec<Child>,
 }
 
@@ -36,12 +40,21 @@ impl Session {
     }
 
     pub fn reap(&mut self) {
-        if self
-            .noctalia
-            .as_mut()
-            .is_some_and(|p| !matches!(p.try_wait(), Ok(None)))
+        if let Some(child) = self.noctalia.as_mut()
+            && let Ok(Some(status)) = child.try_wait()
         {
+            eprintln!("Noctalia exited ({status})");
             self.noctalia = None;
+            if self
+                .started
+                .is_some_and(|t| t.elapsed() >= Duration::from_secs(30))
+            {
+                self.failures = 0;
+            }
+            self.schedule_restart();
+        }
+        if self.retry_at.is_some_and(|t| Instant::now() >= t) {
+            self.launch_shell();
         }
         self.children
             .retain_mut(|p| matches!(p.try_wait(), Ok(None)));
@@ -86,7 +99,7 @@ impl App {
 
 impl Session {
     fn shell(&self) -> Command {
-        let bin = std::env::var_os("FLIEGEN_NOCTALIA").unwrap_or_else(|| "noctalia".into());
+        let bin = shell_program();
         let mut cmd = self.command(&bin);
         cmd.env("XDG_CURRENT_DESKTOP", "fliegen")
             .env("XDG_SESSION_DESKTOP", "fliegen")
@@ -129,8 +142,23 @@ impl Session {
                 .ok_or_else(|| std::io::Error::other("missing runtime directory"))?,
         )
         .join(format!("fliegen-{}-shell", self.socket.to_string_lossy()));
-        let config = runtime.join("config/noctalia");
-        fs::create_dir_all(&config)?;
+        let directory = |var: &str, fallback: &str, nested: &str| {
+            if direct {
+                env::var_os(var)
+                    .filter(|v| !v.is_empty())
+                    .map(PathBuf::from)
+                    .unwrap_or_else(|| {
+                        PathBuf::from(env::var_os("HOME").unwrap_or_default()).join(fallback)
+                    })
+                    .join("fliegen")
+            } else {
+                runtime.join(nested)
+            }
+        };
+        let config = directory("XDG_CONFIG_HOME", ".config", "config");
+        let state = directory("XDG_STATE_HOME", ".local/state", "state");
+        let data = directory("XDG_DATA_HOME", ".local/share", "data");
+        fs::create_dir_all(config.join("noctalia"))?;
         let mut profile = String::from(include_str!("../examples/noctalia.toml"));
         if direct {
             profile = profile.replace("enable_daemon = false", "enable_daemon = true");
@@ -149,22 +177,73 @@ impl Session {
                 serde_json::Value::String(path)
             ));
         }
-        fs::write(config.join("config.toml"), profile)?;
+        let path = config.join("noctalia/config.toml");
+        if !direct || !path.try_exists()? {
+            fs::write(path, profile)?;
+        }
         let mut paths = vec![env::current_exe()?.parent().unwrap().to_owned()];
         paths.extend(env::split_paths(&env::var_os("PATH").unwrap_or_default()));
-        self.noctalia = Some(
-            self.shell()
-                .env(
-                    "PATH",
-                    env::join_paths(paths).map_err(std::io::Error::other)?,
-                )
-                .env("NOCTALIA_CONFIG_HOME", runtime.join("config"))
-                .env("NOCTALIA_DATA_HOME", runtime.join("data"))
-                .env("NOCTALIA_STATE_HOME", runtime.join("state"))
-                .spawn()?,
-        );
+        let mut command = self.shell();
+        command
+            .env(
+                "PATH",
+                env::join_paths(paths).map_err(std::io::Error::other)?,
+            )
+            .env("NOCTALIA_CONFIG_HOME", config)
+            .env("NOCTALIA_DATA_HOME", data)
+            .env("NOCTALIA_STATE_HOME", state);
+        self.shell_command = Some(command);
+        self.launch_shell();
         Ok(())
     }
+
+    fn schedule_restart(&mut self) {
+        let delay = Duration::from_secs((1u64 << self.failures.min(5)).min(30));
+        self.failures = self.failures.saturating_add(1);
+        self.retry_at = Some(Instant::now() + delay);
+    }
+
+    fn launch_shell(&mut self) {
+        let Some(command) = &mut self.shell_command else {
+            return;
+        };
+        match command.spawn() {
+            Ok(child) => {
+                self.started = Some(Instant::now());
+                self.noctalia = Some(child);
+                self.retry_at = None;
+            }
+            Err(err) => {
+                eprintln!("Could not start Noctalia: {err}");
+                self.schedule_restart();
+            }
+        }
+    }
+}
+
+// Resolve against the session PATH before start_noctalia adds fliegen's directory.
+// Otherwise an installed /usr/bin/fliegen can bypass a working user wrapper.
+fn shell_program() -> OsString {
+    let program = std::env::var_os("FLIEGEN_NOCTALIA").unwrap_or_else(|| "noctalia".into());
+    resolve_program(&program, &std::env::var_os("PATH").unwrap_or_default())
+}
+
+fn resolve_program(program: &std::ffi::OsStr, path: &std::ffi::OsStr) -> OsString {
+    use std::os::unix::fs::PermissionsExt;
+    if std::path::Path::new(program).components().count() > 1 {
+        return program.to_owned();
+    }
+    for directory in std::env::split_paths(path) {
+        let candidate = directory.join(program);
+        if candidate
+            .metadata()
+            .is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+            && let Ok(absolute) = std::path::absolute(candidate)
+        {
+            return absolute.into_os_string();
+        }
+    }
+    program.to_owned()
 }
 
 // Import only visual preferences. Never evaluate launch commands from another desktop.
@@ -225,6 +304,21 @@ fn apply_iris(profile: &mut String, iris: &serde_json::Value) {
 }
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn preserves_selected_shell_program() {
+        use std::ffi::OsStr;
+        let shell = super::resolve_program(OsStr::new("sh"), OsStr::new("/bin:/usr/bin"));
+        assert_eq!(shell, OsStr::new("/bin/sh"));
+        assert_eq!(
+            super::resolve_program(OsStr::new("/custom/noctalia"), OsStr::new("/usr/bin")),
+            OsStr::new("/custom/noctalia")
+        );
+        assert_eq!(
+            super::resolve_program(OsStr::new("noctalia"), OsStr::new("/nonexistent")),
+            OsStr::new("noctalia")
+        );
+    }
+
     #[test]
     fn imports_visual_settings_without_commands() {
         let mut profile = include_str!("../examples/noctalia.toml").to_string();
