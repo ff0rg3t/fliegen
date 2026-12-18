@@ -67,8 +67,13 @@ impl App {
                 if self.nav.fullscreen().is_some() && level == Layer::Top {
                     continue;
                 }
-                if let Some(l) = map.layer_under(level, self.cursor - offset) {
-                    let p = map.layer_geometry(l)?.loc.to_f64() + offset;
+                // Transparent overlays (e.g. notification hosts) can cover
+                // the entire output while accepting input only in a small area.
+                for l in map.layers_on(level).rev() {
+                    let Some(geometry) = map.layer_geometry(l) else {
+                        continue;
+                    };
+                    let p = geometry.loc.to_f64() + offset;
                     if let Some((s, o)) = l.surface_under(self.cursor - p, WindowSurfaceType::ALL) {
                         return Some((s, p + o.to_f64()));
                     }

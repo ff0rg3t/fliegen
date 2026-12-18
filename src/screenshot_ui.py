@@ -77,7 +77,7 @@ def draw(_, cr, width, height, monitor):
     cr.set_line_width(2)
     cr.set_source_rgb(.55, .81, 1)
     cr.stroke()
-    text = f"{w} × {h}    Ctrl+C   Копировать     Space   Сохранить     P   Курсор     Esc   Отмена"
+    text = f"{w} × {h}    ЛКМ   Выделить     Ctrl+C   Копировать     Space   Сохранить     P   Курсор     Esc   Отмена"
     cr.select_font_face("sans-serif")
     cr.set_font_size(15)
     tw = cr.text_extents(text).width
@@ -91,8 +91,9 @@ def draw(_, cr, width, height, monitor):
     cr.show_text(text)
 
 
-def press(gesture, _, x, y, monitor):
-    global active, dragging, moving, start, box
+def press(gesture, x, y, monitor):
+    global active, dragging, moving, start, box, origin
+    origin = x, y
     active = monitor
     dragging, moving = True, False
     start = int(x), int(y)
@@ -101,7 +102,8 @@ def press(gesture, _, x, y, monitor):
     redraw()
 
 
-def motion(_, x, y, monitor):
+def motion(_, dx, dy, monitor):
+    x, y = origin[0] + dx, origin[1] + dy
     global start, box
     if not dragging or monitor != active:
         return
@@ -120,7 +122,7 @@ def motion(_, x, y, monitor):
     redraw()
 
 
-def release(gesture, _, x, y, monitor):
+def release(gesture, x, y, monitor):
     global dragging, moving
     motion(gesture, x, y, monitor)
     dragging = moving = False
@@ -177,6 +179,7 @@ for monitor in Gdk.Display.get_default().get_monitors():
         except ValueError:
             pass
     win = Gtk.Window()
+    win.set_decorated(False)
     Layer.init_for_window(win)
     Layer.set_namespace(win, "fliegen-screenshot")
     Layer.set_layer(win, Layer.Layer.OVERLAY)
@@ -187,14 +190,14 @@ for monitor in Gdk.Display.get_default().get_monitors():
         Layer.set_anchor(win, edge, True)
     area = Gtk.DrawingArea()
     area.set_draw_func(draw, monitor)
-    click = Gtk.GestureClick()
-    click.set_button(1)
-    click.connect("pressed", press, monitor)
-    click.connect("released", release, monitor)
-    area.add_controller(click)
-    move = Gtk.EventControllerMotion()
-    move.connect("motion", motion, monitor)
-    area.add_controller(move)
+    drag = Gtk.GestureDrag()
+    drag.set_button(1)
+    drag.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+    drag.connect("drag-begin", press, monitor)
+    drag.connect("drag-update", motion, monitor)
+    drag.connect("drag-end", release, monitor)
+    win.add_controller(drag)
+    area.set_cursor_from_name("crosshair")
     keys = Gtk.EventControllerKey()
     keys.connect("key-pressed", key)
     keys.connect("key-released", key_up)
