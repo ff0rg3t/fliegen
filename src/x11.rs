@@ -110,6 +110,7 @@ impl App {
         };
         let column = (!popup && !self.config.floating).then_some(self.next_id);
         let view = View {
+            animation: Default::default(),
             tile_offset: P::default(),
             spawn_center: (!popup && column.is_none()).then_some(pos),
             win: Window::new_x11_window(x),

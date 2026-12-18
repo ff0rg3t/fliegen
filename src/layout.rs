@@ -100,7 +100,9 @@ impl App {
     }
     pub fn animate(&mut self, dt: f64) -> bool {
         let mut active = false;
+        let focused = self.views.last().map(|v| v.id);
         for v in &mut self.views {
+            active |= v.animation.step(dt, focused == Some(v.id));
             if v.column.is_some() && self.nav.fullscreen() != Some(v.id) {
                 active |= spring(&mut v.pos, &mut v.speed, v.goal + v.tile_offset, dt);
             }

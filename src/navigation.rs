@@ -126,6 +126,10 @@ impl App {
             self.nav.workspace,
             (std::mem::replace(&mut self.views, dest), self.cam),
         );
+        let direction = if n > self.nav.workspace { 1. } else { -1. };
+        for v in &mut self.views {
+            v.animation.enter((0., direction * 46.).into());
+        }
         self.nav.workspace = n;
         self.cam = cam;
         self.stop();

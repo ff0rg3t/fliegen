@@ -223,7 +223,8 @@ pub fn scene(
             continue;
         }
         let bounds = v.win.bbox_with_popups();
-        let p = cam.screen(v.pos + bounds.loc.to_f64());
+        let pos = v.visual_position(cam.zoom);
+        let p = cam.screen(pos + bounds.loc.to_f64());
         let z = cam.zoom;
         if p.x >= size.w as f64
             || p.y >= size.h as f64
@@ -234,23 +235,26 @@ pub fn scene(
             continue;
         }
         v.win.output_enter(output, bounds);
-        let loc = cam.screen(v.pos).to_physical_precise_round(1.);
-        let active = popup || app.views.last().is_some_and(|last| last.id == v.id);
+        let loc = cam.screen(pos).to_physical_precise_round(1.);
+        let opacity = if popup {
+            1.
+        } else {
+            v.animation.opacity(app.config.inactive_opacity)
+        };
         for e in v
             .win
             .render_elements::<WaylandSurfaceRenderElement<GlesRenderer>>(
                 renderer,
                 loc,
                 1.0.into(),
-                app.config.opacity
-                    * if active {
-                        1.
-                    } else {
-                        app.config.inactive_opacity
-                    },
+                app.config.opacity * opacity,
             )
         {
-            let blur = if active { 0. } else { app.config.blur };
+            let blur = if popup {
+                0.
+            } else {
+                app.config.blur * (1. - v.animation.focus)
+            };
             elements.push(
                 effects::Styled {
                     inner: RescaleRenderElement::from_element(e, loc, z),

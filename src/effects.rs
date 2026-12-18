@@ -100,7 +100,9 @@ impl Effects {
     }
     pub fn shade(&mut self, v: &View, cam: Camera, elements: &mut Vec<Scene>) {
         let g = v.win.geometry();
-        let p = cam.screen(v.pos + g.loc.to_f64()).to_i32_round::<i32>();
+        let p = cam
+            .screen(v.visual_position(cam.zoom) + g.loc.to_f64())
+            .to_i32_round::<i32>();
         let s = g.size.to_f64().upscale(cam.zoom).to_i32_round::<i32>();
         if s.w < 1 || s.h < 1 {
             return;

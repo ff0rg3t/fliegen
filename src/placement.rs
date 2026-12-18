@@ -62,6 +62,7 @@ impl View {
         let Some(center) = self.spawn_center.take() else {
             return;
         };
+        self.animation.enter((0., 18.).into());
         if self.column.is_some() {
             self.pos = self.goal + self.tile_offset;
         } else {

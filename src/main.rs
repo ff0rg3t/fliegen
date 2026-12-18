@@ -1,4 +1,5 @@
 // Protocol plumbing adapted from Smithay's minimal example. See LICENSE-Smithay.
+mod animation;
 mod buffers;
 mod camera;
 mod capture;
@@ -75,6 +76,7 @@ use std::{
     time::{Duration, Instant},
 };
 struct View {
+    animation: animation::Animation,
     spawn_center: Option<P>,
     tile_offset: P,
     id: u64,
@@ -162,8 +164,9 @@ impl App {
             if self.nav.fullscreen().is_some_and(|id| id != v.id) {
                 return None;
             }
-            let (s, loc) = v.win.surface_under(at - v.pos, WindowSurfaceType::ALL)?;
-            Some((i, (s, v.pos + loc.to_f64())))
+            let pos = v.visual_position(self.cam.zoom);
+            let (s, loc) = v.win.surface_under(at - pos, WindowSurfaceType::ALL)?;
+            Some((i, (s, pos + loc.to_f64())))
         })
     }
     fn motion(&mut self, time: u32) {
@@ -455,6 +458,7 @@ impl XdgShellHandler for App {
         let center = self.spawn_center();
         self.next_id += 1;
         let view = View {
+            animation: Default::default(),
             spawn_center: Some(center),
             tile_offset: P::default(),
             id: self.next_id,
